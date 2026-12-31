@@ -160,7 +160,8 @@ window.Insights = (() => {
         toCome += recent.length ? part * pace + (1 - part) * usual * (1 - part) : pace;
       }
       if (!budget && Math.abs(spent) < 0.01 && toCome < 0.5) continue;
-      rows.push({ name: c.name, budget, spent, reserved, projected: spent + toCome });
+      // On the last day the month's total is what was spent; bills that haven't posted are only listed.
+      rows.push({ name: c.name, budget, spent, reserved, projected: day === dim ? spent : spent + toCome });
     }
     const total = (k) => sum(rows.map((r) => r[k]));
     const cum = [];

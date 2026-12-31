@@ -47,7 +47,7 @@ Tap a transaction → panel opens with its category list → choose a category �
 
 `insights.js` exposes `window.Insights`: pure functions that take the loaded data and return numbers. `app.js` draws them as inline SVG and caches the results until the data changes. The tab is read-only, and what-if changes are never saved.
 
-- **Forecast**: regular bills count at their usual amount. A bill is a merchant charging once or twice a month in at least 3 of the last 4 full months. Everyday spending blends this month's pace with a usual month (the median of the last 6 full months) and trusts the pace more as the month goes on. A purchase bigger than a usual month counts once.
+- **Forecast**: regular bills count at their usual amount. A bill is a merchant charging once or twice a month in at least 3 of the last 4 full months. Everyday spending blends this month's pace with a usual month (the median of the last 6 full months) and trusts the pace more as the month goes on. A purchase bigger than a usual month counts once. On the last day of the month the total is only what was spent, and bills that haven't posted are listed separately.
 - **Safe to spend**: the month's budget, less what's spent and the bills still to come.
 - **Compare**: the current month is compared through the same day of the other month. Against the budget, it is set against the full month's budget.
 - **Trends**: up to 12 months. "Budget that fits" is an amount that would have covered about three out of four full months.

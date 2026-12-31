@@ -1618,9 +1618,14 @@
       !f.budget ? 'No budget set for this month' : Math.abs(diff) < 1 ? `Right on the ${fmt0(f.budget)} budget` : `${fmt0(Math.abs(diff))} ${diff > 0 ? 'over' : 'under'} the ${fmt0(f.budget)} budget`,
       f.budget && diff >= OVER_BY ? 'neg' : '');
     const daysLeft = f.dim - f.day + 1;
-    let html = `<div class="card ins-card"><div class="ins-stats">
+    const left = f.budget - f.spent;
+    let html = last ? `<div class="card ins-card"><div class="ins-stats">
+      ${statHtml('Spent', fmt0(f.spent))}${statHtml(left < 0 ? 'Over budget' : 'Left', fmt0(Math.abs(left)), left <= -OVER_BY ? 'neg' : '')}
+      ${statHtml('Bills not posted', fmt0(f.reserved))}</div>
+      ${f.reserved >= 1 ? '<div class="muted small">Bills that haven\'t posted yet are listed below and aren\'t in the total.</div>' : ''}</div>`
+      : `<div class="card ins-card"><div class="ins-stats">
       ${statHtml('Safe to spend', f.safe >= 0 ? fmt0(f.safe) : `${fmt0(-f.safe)} over`, f.safe < 0 ? 'neg' : '')}
-      ${statHtml(daysLeft === 1 ? 'Today' : `A day, for ${daysLeft} days`, f.safe > 0 ? fmt0(f.safe / daysLeft) : '$0')}
+      ${statHtml(`A day, for ${daysLeft} days`, f.safe > 0 ? fmt0(f.safe / daysLeft) : '$0')}
       ${statHtml('Bills to come', fmt0(f.reserved))}</div>
       <div class="muted small">Safe to spend is the month's budget, less what's spent and the bills still to come.</div></div>`;
 
