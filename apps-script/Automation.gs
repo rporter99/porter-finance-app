@@ -461,7 +461,7 @@ function checkBills_(ctx) {
 
 function checkPacing_(ctx) {
   const recurring = new Set(findRecurring(ctx.txns, ctx.today, ctx.catTypes).map((r) => r.key));
-  const res = budgetPacing(ctx.txns, ctx.categories, ctx.today, recurring);
+  const res = budgetPacing(ctx.txns, ctx.categories, ctx.today, recurring, paidFromSavings(ctx.categories, ctx.settings['Monthly summary: savings targets']));
   if (!res.onPace.length && !res.over.length) return;
   const lines = res.onPace.slice(0, 5).map((c) => `${c.name.trim()}: heading for ${money_(c.projected)} of ${money_(c.budget)}`)
     .concat(res.over.slice(0, 5).map((c) => `${c.name.trim()}: already ${money_(c.spent - c.budget)} over`));
@@ -1194,15 +1194,15 @@ function newChargeAlerts(txns, watermark, opts) {
 
 /**
  * Categories on pace to go over this month. Bills (recurring charges) count as-is;
- * everything else is projected from the pace so far.
+ * everything else is projected from the pace so far. Categories in `aside` are paid from savings, so they are skipped.
  */
-function budgetPacing(txns, categories, today, recurringKeys) {
+function budgetPacing(txns, categories, today, recurringKeys, aside) {
   const month = today.slice(0, 7);
   const day = Number(today.slice(8, 10));
   const days = daysInMonth(month);
   const onPace = [], over = [];
   categories.forEach((c) => {
-    if (c.hidden || !/expense/i.test(c.type)) return;
+    if (c.hidden || !/expense/i.test(c.type) || (aside && aside.has(c.name))) return;
     const budget = c.budgets[month] || 0;
     if (!budget) return;
     let fixed = 0, variable = 0;
@@ -1304,13 +1304,24 @@ function settingParts(v) {
   return String(v || '').split(';').map((p) => p.split('=').map((x) => x.trim())).filter((p) => p.length === 3 && p.every(Boolean));
 }
 
+/**
+ * Names of the spending categories paid from savings: the category or its group has the same name as a
+ * savings target (such as Travel). Their budget is money set aside, not spending. Same rule as the app (`fundOf`).
+ */
+function paidFromSavings(categories, targets) {
+  const low = (v) => String(v || '').trim().toLowerCase();
+  const names = new Set(settingParts(targets).filter((p) => /^\d{3,}$/.test(p[1])).map((p) => low(p[0])));
+  return new Set(categories.filter((c) => !c.hidden && /expense/i.test(c.type) && (names.has(low(c.name)) || names.has(low(c.group)))).map((c) => c.name));
+}
+
 /** Every number in the monthly email. `month` is 'YYYY-MM'. Balances are today's. */
 function monthlySummary(ctx, month) {
   const set = ctx.settings;
   const types = new Map(ctx.categories.map((c) => [c.name.trim(), c]));
+  const aside = paidFromSavings(ctx.categories, set['Monthly summary: savings targets']);
   const year = month.slice(0, 4);
-  const spentBy = new Map();
-  let income = 0, spending = 0, yearNet = 0, loose = 0, looseTotal = 0;
+  const spentBy = new Map(), asideBy = new Map();
+  let income = 0, spending = 0, asideSpent = 0, yearNet = 0, loose = 0, looseTotal = 0;
   ctx.txns.forEach((t) => {
     if (t.date.slice(0, 4) !== year || t.date.slice(0, 7) > month) return;
     const inMonth = t.date.slice(0, 7) === month;
@@ -1320,10 +1331,13 @@ function monthlySummary(ctx, month) {
     if (/income/i.test(c.type)) { yearNet += t.amount; if (inMonth) income += t.amount; }
     else if (/expense/i.test(c.type)) {
       yearNet += t.amount;
-      if (inMonth) { spending -= t.amount; spentBy.set(c, (spentBy.get(c) || 0) - t.amount); }
+      if (inMonth && aside.has(c.name)) {
+        const g = c.group || c.name.trim();
+        asideSpent -= t.amount; asideBy.set(g, (asideBy.get(g) || 0) - t.amount);
+      } else if (inMonth) { spending -= t.amount; spentBy.set(c, (spentBy.get(c) || 0) - t.amount); }
     }
   });
-  const shown = ctx.categories.filter((c) => !c.hidden);
+  const shown = ctx.categories.filter((c) => !c.hidden && !aside.has(c.name));
   const budget = (re) => shown.filter((c) => re.test(c.type)).reduce((s, c) => s + (c.budgets[month] || 0), 0);
   const min = num_(set['Monthly summary: overspent minimum ($)'], 250);
   const over = shown.filter((c) => /expense/i.test(c.type))
@@ -1356,7 +1370,8 @@ function monthlySummary(ctx, month) {
   const quietDays = num_(set['Quiet account alert (days)'], 5);
   const others = cards.filter((a) => !used.has(a) && Math.abs(a.balance) >= 0.005).map((a) => ({ name: a.name.trim(), owed: -a.balance }));
   return {
-    month, today: ctx.today, income, spending, net: income - spending, yearNet,
+    month, today: ctx.today, income, spending, net: income - spending - asideSpent, yearNet,
+    aside: [...asideBy].map(([name, spent]) => ({ name, spent })).filter((x) => Math.abs(x.spent) >= 0.5), asideSpent,
     budgetIncome: budget(/income/i), budgetSpending: budget(/expense/i), min, big, small,
     smallTotal: small.reduce((s, c) => s + c.over, 0), loose, looseTotal, targets,
     savings: sum([...new Set(digits(set['Monthly summary: savings accounts']).flatMap(byDigits))]),
@@ -1397,7 +1412,8 @@ function summaryEmail(m, sample) {
 
   const gap = m.spending - m.budgetSpending;
   say(Math.round(gap) > 0 ? `You spent ${f(gap)} more than budgeted in ${name}.` : `You spent ${f(-gap)} less than budgeted in ${name}.`,
-    `Income was ${f(m.income)} and spending was ${f(m.spending)}, so cash flow was ${f(m.net)}.`);
+    m.aside.length ? `Income was ${f(m.income)} and spending was ${f(m.spending)}, plus ${m.aside.map((x) => `${f(x.spent)} for ${x.name}`).join(' and ')} that comes out of savings. Cash flow was ${f(m.net)}.`
+      : `Income was ${f(m.income)} and spending was ${f(m.spending)}, so cash flow was ${f(m.net)}.`);
   say('', `Credit card balances total ${f(m.owed)}. Savings total ${f(m.savings)}.`);
   if (m.targets.length) {
     say('', m.targets.map((t) => `The ${t.name} target was ${t.met ? 'met' : 'missed'}.`).join(' '));
@@ -1408,6 +1424,7 @@ function summaryEmail(m, sample) {
   section('Budget', ['', 'Budget', 'Actual', 'Difference'], [
     row(['Income', f(m.budgetIncome), f(m.income), (m.income >= m.budgetIncome ? '+' : '') + f(m.income - m.budgetIncome)], { color: m.income >= m.budgetIncome ? GREEN : RED }),
     row(['Spending', f(m.budgetSpending), f(m.spending), f(Math.abs(gap)) + (gap > 0 ? ' over' : ' under')], { color: gap > 0 ? RED : GREEN }),
+    ...m.aside.map((x) => row([`${x.name}, from savings`, '', f(x.spent), ''])),
   ]);
   section('Cash flow', null, [
     row([`${name}${sample ? ' so far' : ''}`, f(m.net)], { color: m.net < 0 ? RED : GREEN }),
