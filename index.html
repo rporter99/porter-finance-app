@@ -129,6 +129,7 @@
     </div>
     <div id="tx-extras" class="tx-extras" hidden>
       <div class="extras-row" id="split-row"><span class="muted small">Two categories?</span><button id="split-open" class="chip small-chip">Split</button></div>
+      <label class="extras-row" id="trip-row"><span class="muted small">Part of a trip</span><select id="trip-pick" class="trip-pick" aria-label="Trip"></select></label>
       <div class="extras-row" id="ask-row"><span class="muted small">Ask about this</span><button id="ask-toggle" class="chip small-chip">Ask</button></div>
     </div>
     <textarea id="tx-note" rows="2" placeholder="Add a note" hidden></textarea>
@@ -157,6 +158,19 @@
     <p id="goal-error" class="error" hidden></p>
     <button id="goal-save" class="btn-primary">Save goal</button>
     <button id="goal-delete" class="text-btn danger-text" hidden>Delete goal</button>
+  </div>
+
+  <!-- Trip form -->
+  <div id="trip-backdrop" class="sheet-backdrop" hidden></div>
+  <div id="trip-sheet" class="sheet goal-sheet" role="dialog" aria-modal="true" aria-labelledby="trip-title" hidden>
+    <div class="sheet-handle"></div>
+    <div class="sheet-head"><div id="trip-title" class="sheet-title">New trip</div><button id="trip-cancel" class="text-btn">Cancel</button></div>
+    <label class="field"><span>Name</span><input id="trip-name" type="text" placeholder="Hawaii" autocomplete="off"></label>
+    <label class="field"><span>First day</span><input id="trip-start" type="date"></label>
+    <label class="field"><span>Last day</span><input id="trip-end" type="date"></label>
+    <p id="trip-error" class="error" hidden></p>
+    <button id="trip-save" class="btn-primary">Save trip</button>
+    <button id="trip-delete" class="text-btn danger-text" hidden>Delete trip</button>
   </div>
 
   <!-- Change a category's budget for the year -->

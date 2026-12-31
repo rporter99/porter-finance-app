@@ -59,6 +59,9 @@
     budgetEditing: null, // { cat, year } open in the budget form
     insWorthView: '',    // Net worth shows '' (overview), 'grow' (investments) or 'debts'
     insPocket: {},       // accounts opened on Investments and Debts
+    insTrip: 0,          // Trips: the open trip's row on the Trips tab, or 0 for the list
+    tripEditing: null,   // trip open in the trip form
+    billsOnly: '',       // Bills: '' shows every regular charge, 'subs' only subscriptions
     whatIfPick: '',      // category shown in the What if picker
     whatIf: {},          // category -> monthly amount being tried out, never saved
   };
@@ -144,7 +147,7 @@
     try {
       sessionStorage.setItem(UI_KEY, JSON.stringify({
         tab: state.tab, budgetMonth: state.budgetMonth, budgetView: state.budgetView, budgetYear: state.budgetYear, month: state.month, account: state.account, sort: state.sort,
-        insView: state.insView, insMonth: state.insMonth, insSpan: state.insSpan, insYear: state.insYear, insPeriod: state.insPeriod, insWorthView: state.insWorthView, insTarget: state.insTarget,
+        insView: state.insView, insTrip: state.insTrip, insMonth: state.insMonth, insSpan: state.insSpan, insYear: state.insYear, insPeriod: state.insPeriod, insWorthView: state.insWorthView, insTarget: state.insTarget,
       }));
     } catch (_) { /* ignore */ }
   }
@@ -293,6 +296,11 @@
   const TX_OPTIONAL = ['Transaction ID', 'Full Description', 'Date Added', 'Note', 'Reviewed', 'Account #', 'Ask'];
   const GOALS_TAB = 'Goals';
   const GOAL_HEADERS = ['Goal', 'Target', 'Target Date', 'Account #', 'Account'];
+  const TRIPS_TAB = 'Trips';
+  const TRIP_HEADERS = ['Trip', 'First Day', 'Last Day', 'Added (Transaction IDs)', 'Left Out (Transaction IDs)'];
+  const CARRY_SETTING = 'Carry-over categories';
+  const CARRY_NOTE = 'Categories whose unused budget rolls into the next month, separated by semicolons. Turned on and off in the app (Budget, tap a category).';
+  const splitList = (v) => String(v ?? '').split(';').map((x) => x.trim()).filter(Boolean);
   // The app loads the last 13 months (this month plus the 12 before it) unless older history is asked for.
   // Insights compares whole years, so it reaches back to last January, but never past January 2026 for that.
   const historyStart = () => {
@@ -428,8 +436,9 @@
       const extraRanges = [
         has(ALERTS_TAB) ? `'${ALERTS_TAB}'!A2:E41` : null,
         has(RULES_TAB) ? `'${RULES_TAB}'!A2:E` : null,
-        has(SETTINGS_TAB) ? `'${SETTINGS_TAB}'!A2:B80` : null,
+        has(SETTINGS_TAB) ? `'${SETTINGS_TAB}'!A2:B120` : null,
         has(GOALS_TAB) ? `'${GOALS_TAB}'!A2:E` : null,
+        has(TRIPS_TAB) ? `'${TRIPS_TAB}'!A2:E` : null,
       ];
       const all = await batchGet([...txRanges, ...catRanges, acRange, ...bhRanges, ...extraRanges.filter(Boolean)]);
       let x = all.length - extraRanges.filter(Boolean).length;
@@ -437,12 +446,14 @@
       const ruleRows = extraRanges[1] ? all[x++] : [];
       const settingRows = extraRanges[2] ? all[x++] : [];
       const goalRows = extraRanges[3] ? all[x++] : [];
+      const tripRows = extraRanges[4] ? all[x++] : [];
       const setting = (name) => String((settingRows.find((r) => String(r[0] ?? '').trim() === name) || [])[1] ?? '');
       // Optional: which categories are fixed bills (left out of the "Everyday" chart and of pace checks).
       const fixedCats = setting('Fixed bill categories').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
       const ignore = setting('Ignore accounts for connection alerts').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
       // Savings targets, and the rates and contributions behind the Net worth projections.
       const savings = window.Insights.parseTargets(setting('Monthly summary: savings targets'));
+      const carry = window.Insights.parseCarry(setting(CARRY_SETTING));
       const typed = parseFloat(setting('Investment growth rate (%)'));
       const rate = typed > 0 && typed < 0.3 ? typed * 100 : typed;   // Sheets stores a typed "7%" as 0.07
       const growth = { rate: isFinite(rate) ? rate : 7, invest: window.Insights.parsePlans(setting('Investment contributions')), loans: window.Insights.parsePlans(setting('Loan payments')) };
@@ -553,6 +564,10 @@
         number: String(r[3] ?? '').trim(),
       })).filter((g) => g.name && g.target);
 
+      // Trips: a name, its dates, and single transactions added or left out by hand.
+      const trips = tripRows.map((r, i) => ({ row: i + 2, name: String(r[0] ?? '').trim(), start: toDateKey(r[1]), end: toDateKey(r[2]), added: splitList(r[3]), out: splitList(r[4]) }))
+        .filter((t) => t.name && t.start && t.end && t.start <= t.end);
+
       // Alerts written by the sheet's automation script (newest first).
       const alerts = alertRows.filter((r) => typeof r[0] === 'number').map((r) => ({
         when: r[0], type: String(r[1] ?? ''), title: String(r[2] ?? ''), message: String(r[3] ?? ''), key: String(r[4] ?? ''),
@@ -563,7 +578,7 @@
         count: Number(r[3]) || 0, uncategorized: Number(r[4]) || 0,
       })).filter((r) => !r.status && r.keyword && r.category);
 
-      return { accounts, categories, txns, netWorthStart, netHistory, alerts, rules, ignore, photos, fixedCats, savings, growth, hasNote: !!tx.Note, hasReviewed: !!tx.Reviewed,
+      return { accounts, categories, txns, netWorthStart, netHistory, alerts, rules, ignore, photos, fixedCats, savings, growth, carry, trips, hasNote: !!tx.Note, hasReviewed: !!tx.Reviewed,
         historyFrom: cutoff, hasOlder, goals, balAgo, hasAsk: !!tx.Ask };
     },
 
@@ -799,6 +814,66 @@
       }
     },
 
+    // Adds, renames, re-dates or removes a trip on the Trips tab (created the first time).
+    // Only A:C is written for a trip that exists, so its added and left-out lists are never lost.
+    async saveTrip(trip) {
+      if (!(TRIPS_TAB in this.sheetIds)) {
+        await api(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests: [{ addSheet: { properties: { title: TRIPS_TAB } } }] }) });
+        await api(`/values/${encodeURIComponent(`${TRIPS_TAB}!A1`)}?valueInputOption=RAW`, { method: 'PUT', body: JSON.stringify({ values: [TRIP_HEADERS] }) });
+        const meta = await api('?fields=sheets.properties(sheetId,title)');
+        this.sheetIds = Object.fromEntries(meta.sheets.map((x) => [x.properties.title, x.properties.sheetId]));
+      }
+      if (trip.row) {
+        await this.tripRow(trip.row, trip.original);
+        const [range, values] = trip.deleted ? [`A${trip.row}:E${trip.row}`, ['', '', '', '', '']] : [`A${trip.row}:C${trip.row}`, [trip.name, trip.start, trip.end]];
+        await api(`/values/${encodeURIComponent(`${TRIPS_TAB}!${range}`)}?valueInputOption=RAW`, { method: 'PUT', body: JSON.stringify({ values: [values] }) });
+      } else {
+        await api(`/values/${encodeURIComponent(`${TRIPS_TAB}!A1`)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
+          method: 'POST', body: JSON.stringify({ values: [[trip.name, trip.start, trip.end, '', '']] }),
+        });
+      }
+    },
+    // The trip's row as it is now; refuses if another phone changed which trip is there.
+    async tripRow(row, name) {
+      const [cur] = await batchGet([`${TRIPS_TAB}!A${row}:E${row}`]);
+      const r = cur[0] || [];
+      if (String(r[0] ?? '').trim() !== name) throw new Error('That trip changed on the sheet. Tap ↻ and try again.');
+      return { added: splitList(r[3]), out: splitList(r[4]) };
+    },
+    // Counts one transaction in a trip, or leaves it out. Starts from the lists on the sheet, so a
+    // change made on the other phone is kept. Returns the new lists.
+    async setTripItem(trip, id, counted) {
+      const cur = await this.tripRow(trip.row, trip.name);
+      const added = cur.added.filter((x) => x !== id), out = cur.out.filter((x) => x !== id);
+      (counted ? added : out).push(id);
+      await api(`/values/${encodeURIComponent(`${TRIPS_TAB}!D${trip.row}:E${trip.row}`)}?valueInputOption=RAW`, {
+        method: 'PUT', body: JSON.stringify({ values: [[added.join('; '), out.join('; ')]] }),
+      });
+      return { added, out };
+    },
+
+    // Turns carry-over on or off for one category. The list is read again first, so a change made
+    // on the other phone is kept, and read back after. Returns the list as the app uses it.
+    async saveCarry(name, on) {
+      if (!(SETTINGS_TAB in this.sheetIds)) throw new Error('The Automation Settings tab is missing from the sheet.');
+      if (name.includes(';')) throw new Error("A category with a semicolon in its name can't carry over.");
+      const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+      const read = async () => {
+        const [rows] = await batchGet([`'${SETTINGS_TAB}'!A1:B120`]);
+        const i = rows.findIndex((r) => String(r[0] ?? '').trim() === CARRY_SETTING);
+        return { row: i + 1, list: i < 0 ? [] : splitList(rows[i][1]) };
+      };
+      const cur = await read();
+      const list = cur.list.filter((n) => !same(n, name));
+      if (on) list.push(name.trim());
+      const url = (a) => `/values/${encodeURIComponent(`'${SETTINGS_TAB}'!${a}`)}`;
+      if (cur.row) await api(`${url(`B${cur.row}`)}?valueInputOption=RAW`, { method: 'PUT', body: JSON.stringify({ values: [[list.join('; ')]] }) });
+      else await api(`${url('A1')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { method: 'POST', body: JSON.stringify({ values: [[CARRY_SETTING, list.join('; '), CARRY_NOTE]] }) });
+      const after = await read();
+      if (after.list.some((n) => same(n, name)) !== on) throw new Error("The change didn't reach the sheet. Tap ↻ and try again.");
+      return window.Insights.parseCarry(after.list.join(';'));
+    },
+
     // Writes the new category into the sheet. Tiller can insert rows, so we
     // confirm the row still holds this transaction before writing.
     // Finds the transaction's current row: Tiller inserts rows, so the row it was
@@ -983,7 +1058,7 @@
 
   // Writes are counted so a load that overlaps one (and may have read the sheet before the write
   // landed) is thrown away and done again once the writes finish.
-  const WRITES = ['saveBudget', 'updateManualBalance', 'splitTransaction', 'setFields', 'setFieldBatch', 'fixCategories', 'saveGoal', 'deleteDuplicates', 'approveRule', 'dismissRule'];
+  const WRITES = ['saveBudget', 'updateManualBalance', 'splitTransaction', 'setFields', 'setFieldBatch', 'fixCategories', 'saveGoal', 'saveTrip', 'setTripItem', 'saveCarry', 'deleteDuplicates', 'approveRule', 'dismissRule'];
   let writing = 0, writeSeq = 0, reloadQueued = false;
   function trackWrites(src) {
     return new Proxy(src, {
@@ -1166,7 +1241,7 @@
   // Section labels with a small leading icon (Connections uses these).
   const secLabel = (ic, title, right = '') => `<div class="section-label"><span><span class="gi">${icon(ic)}</span>${title}</span>${right}</div>`;
   const ALERT_ICONS = { duplicate: 'copy', 'double-charge': 'copy', bill: 'calendar', 'large-charge': 'bell', 'new-merchant': 'tag',
-    manual: 'pencil', connection: 'plug', stuck: 'plug', fill: 'plug', pacing: 'chart', rule: 'wand', reimburse: 'coins', error: 'alert' };
+    manual: 'pencil', connection: 'plug', stuck: 'plug', fill: 'plug', pacing: 'chart', rule: 'wand', reimburse: 'coins', weekly: 'calendar', error: 'alert' };
   const alertIcon = (type) => `<span class="ic ic-alert ic-${ALERT_ICONS[type] ? 'a-' + type.replace(/[^a-z]/g, '') : 'a-other'}">${icon(ALERT_ICONS[type] || 'bell')}</span>`;
 
   // A small icon beside each budget group, picked from the group's name.
@@ -1359,6 +1434,8 @@
 
   // Budget for a category in a month ('YYYY-MM'), from that month's column on the Categories tab.
   const budgetFor = (c, month) => (c.budgets ? c.budgets[month] || 0 : c.budget || 0);
+  // Unused (or overspent) budget brought into a month, for categories set to carry over.
+  const carriedFor = (c, month) => window.Insights.carriedIn(state.data, c, month);
   const budgetMonth = () => state.budgetMonth || thisMonth();
   // The current month is kept as '' so the screen moves on when the month turns. A month that
   // isn't loaded (after a sign-in reload) goes back to this month instead of showing $0.
@@ -1412,7 +1489,7 @@
   // One line under a budget bar: how much is left, and whether spending is on pace for the month.
   function budgetPace(c, elapsed) {
     const left = c.budget - c.spent;
-    if (!c.budget) return { cls: 'warn', bar: 'warn', text: 'No budget' };
+    if (!c.budget && !c.plain && !c.carried) return { cls: 'warn', bar: 'warn', text: 'No budget' };
     if (c.spent >= c.budget + OVER_BY) return { cls: 'over', bar: 'over', text: `${fmt0(c.spent - c.budget)} over` };
     if (isFixedCat(c.name)) {
       if (Math.abs(left) <= 1 || c.spent >= c.budget) return { cls: 'ok', bar: '', text: 'Paid' };
@@ -1435,12 +1512,13 @@
     for (const t of state.data.txns) {
       if (t.date.startsWith(month)) spent[t.category] = (spent[t.category] || 0) - t.amount;
     }
-    const all = expenseCategories().map((c) => ({ ...c, budget: budgetFor(c, month), spent: spent[c.name] || 0 }));
-    const items = all.filter((c) => !fundOf(c) && (c.budget > 0 || Math.abs(c.spent) >= 0.01));
+    const all = expenseCategories().map((c) => ({ ...c, plain: budgetFor(c, month), carried: carriedFor(c, month), spent: spent[c.name] || 0 })).map((c) => ({ ...c, budget: c.plain + c.carried }));
+    const items = all.filter((c) => !fundOf(c) && (c.plain > 0 || Math.abs(c.carried) >= 0.5 || Math.abs(c.spent) >= 0.01));
     const fromSavings = all.filter((c) => fundOf(c)).reduce((s, c) => s + c.spent, 0);
 
     const totalBudget = items.reduce((s, c) => s + c.budget, 0);
     const totalSpent = items.reduce((s, c) => s + c.spent, 0);
+    const carriedTotal = items.reduce((s, c) => s + c.carried, 0);
     const left = totalBudget - totalSpent;
     const [y, m] = month.split('-').map(Number);
     const monthName = new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long' });
@@ -1464,6 +1542,7 @@
     let html = `<div class="hero photo photo-budget budget-hero"><div class="hero-text">
       <div class="big"><span data-count="${totalSpent}">${fmt0(totalSpent)}</span> <span class="muted small" style="font-weight:400">${totalBudget > 0 ? `of ${fmt0(totalBudget)}` : 'spent'}</span></div>
       <div class="small ${totalBudget > 0 && ringStatus === 'over' ? 'neg' : 'muted'}">${totalBudget <= 0 ? `No budget set for ${monthName}` : left >= 0 ? fmt0(left) + ' left' : fmt0(-left) + ' over'} · ${when}</div>
+      ${Math.abs(carriedTotal) >= 1 ? `<div class="small muted">${carriedTotal > 0 ? `Includes ${fmt0(carriedTotal)} carried over` : `After ${fmt0(-carriedTotal)} overspent earlier`}</div>` : ''}
       ${fromSavings >= 1 ? `<div class="small muted">Plus ${fmt0(fromSavings)} paid from savings</div>` : ''}</div>${ring}</div>`;
     html += budgetViewSeg() + budgetMonthSelect() + budgetPickHtml('');
     html += donutHtml(month);
@@ -1480,13 +1559,14 @@
 
     const row = (c) => {
       const pace = budgetPace(c, elapsed);
-      const w = c.budget ? Math.min(100, Math.max(0, (c.spent / c.budget) * 100)) : (c.spent > 0 ? 100 : 0);
+      const w = c.budget > 0 ? Math.min(100, Math.max(0, (c.spent / c.budget) * 100)) : (c.spent > 0 || c.budget < 0 ? 100 : 0);
+      const brought = Math.abs(c.carried) >= 0.5 ? ` · ${c.carried > 0 ? `${fmt0(c.carried)} carried over` : `${fmt0(-c.carried)} overspent earlier`}` : '';
       // Tick: where spending would be by today if it were spread evenly over the month.
-      const tick = elapsed > 0 && elapsed < 1 && c.budget && !isFixedCat(c.name) ? `<span class="pace-tick" style="left:${(elapsed * 100).toFixed(1)}%"></span>` : '';
+      const tick = elapsed > 0 && elapsed < 1 && c.budget > 0 && !isFixedCat(c.name) ? `<span class="pace-tick" style="left:${(elapsed * 100).toFixed(1)}%"></span>` : '';
       return `<button class="budget-item" data-cat="${esc(c.name)}"><div class="budget-top"><span>${esc(c.name)}</span>
         <span>${fmt0(c.spent)} <span class="of">/ ${fmt0(c.budget)}</span> <span class="chev">›</span></span></div>
         <div class="bar-wrap"><div class="bar ${pace.bar}"><i style="width:${w}%"></i></div>${tick}</div>
-        <div class="pace ${pace.cls}">${pace.text}</div></button>`;
+        <div class="pace ${pace.cls}">${pace.text}${brought}</div></button>`;
     };
     if (items.length) html += `<div class="budget-sort">${segHtml('bsort', [['group', 'Sections'], ['az', 'A to Z'], ['spent', 'Most spent']], budgetSort())}</div>`;
     if (items.length && budgetSort() !== 'group') {
@@ -1796,32 +1876,58 @@
     const month = budgetMonth();
     const cat = state.data.categories.find((c) => c.name === name) || { name, budget: 0 };
     const fund = fundOf(cat);   // paid from savings, so there's no monthly budget to be over
-    const budget = fund ? 0 : budgetFor(cat, month);
+    const carried = fund ? 0 : carriedFor(cat, month), plain = fund ? 0 : budgetFor(cat, month);
+    const budget = plain + carried, has = !!(plain || carried);
     const list = state.data.txns
       .filter((t) => t.category === name && t.date.startsWith(month))
       .sort((a, b) => b.date.localeCompare(a.date) || a.row - b.row);
     const spent = -list.reduce((s, t) => s + t.amount, 0);
-    const isOver = budget > 0 && spent > budget + 0.005;
+    const isOver = has && spent > budget + 0.005;
     const over = !fund && budgetStatus(spent, budget) === 'over';
-    const w = budget ? Math.min(100, Math.max(0, (spent / budget) * 100)) : (spent > 0 ? 100 : 0);
+    const w = budget > 0 ? Math.min(100, Math.max(0, (spent / budget) * 100)) : (spent > 0 || budget < 0 ? 100 : 0);
     const label = monthLabel(month);
 
     let html = `<button class="back-btn" id="budget-back">‹ Budget</button>
       <div class="hero photo photo-budget"><div class="label">${esc(name)} · ${label}</div>
       <div class="big ${over ? 'neg' : ''}">${fmt0(spent)} <span class="muted small" style="font-weight:400">${fund ? 'spent' : `of ${fmt0(budget)}`}</span></div>
-      <div class="small ${over ? 'neg' : 'muted'}">${budget ? (isOver ? fmt0(spent - budget) + ' over' : fmt0(budget - spent) + ' left') : fund ? `Paid from ${esc(fund.name)} savings` : 'No budget set'} · ${list.length} transaction${list.length === 1 ? '' : 's'}</div>
+      <div class="small ${over ? 'neg' : 'muted'}">${has ? (isOver ? fmt0(spent - budget) + ' over' : fmt0(budget - spent) + ' left') : fund ? `Paid from ${esc(fund.name)} savings` : 'No budget set'} · ${list.length} transaction${list.length === 1 ? '' : 's'}</div>
       ${fund ? '' : `<div class="bar progress-total ${budgetStatus(spent, budget)}"><i style="width:${w}%"></i></div>`}</div>`;
     html += budgetPickHtml(name) + budgetMonthSelect();
     if (editableCats().some((c) => c.name === name)) html += `<button class="show-more" data-bedit="${esc(name)}">Edit this budget</button>`;
+    html += carryHtml(cat, month, plain, carried);
     html += list.length ? txGroupsHtml(list, false) : emptyHtml('list', `No ${esc(name.trim())} transactions`, `Nothing in this category for ${label}.`);
     $('view-budget').innerHTML = html;
+  }
+
+  // Carry-over: what's left of a category's budget rolls into the next month, until January.
+  function carryHtml(c, month, plain, carried) {
+    if (!expenseCategories().some((x) => x.name === c.name) || fundOf(c)) return '';
+    const on = (state.data.carry || []).includes(c.name.trim().toLowerCase()), first = month.slice(5) === '01';
+    const line = !on ? 'Good for costs that come unevenly, like gifts or legal fees. What you don\'t spend is added to the next month, and overspending is taken off it. It starts over each January.'
+      : first ? 'Starts fresh in January. What is left at the end of the month moves to February.'
+      : Math.abs(carried) < 0.5 ? `Nothing to carry into ${monthOnly(month)}. The budget is ${fmt0(plain)}.`
+      : `${fmt0(plain)} for ${monthOnly(month)} ${carried > 0 ? `+ ${fmt0(carried)} left` : `− ${fmt0(-carried)} overspent`} from earlier months = ${carried + plain < 0 ? '−' : ''}${fmt0(Math.abs(carried + plain))}.`;
+    return `<div class="card carry-card"><div class="name"><div>Carry over what's left</div><div class="muted small">${line}</div></div>
+      <button class="btn-mini${on ? ' solid' : ''}" id="carry-toggle" role="switch" aria-checked="${on}" aria-label="Carry over what's left"${state.carryBusy ? ' disabled' : ''}>${on ? 'On' : 'Off'}</button></div>`;
+  }
+  async function toggleCarry() {
+    const name = state.budgetCat, on = !(state.data.carry || []).includes(name.trim().toLowerCase());
+    if (state.carryBusy) return;
+    state.carryBusy = true; renderBudget();
+    let failed = '';
+    try { state.data.carry = await source.saveCarry(name, on); } catch (e) {
+      failed = e instanceof AuthError ? 'Your sign-in expired, so nothing changed.' : (e.message || "Couldn't save that.");
+    }
+    state.carryBusy = false;
+    toast(failed || (on ? `${name.trim()} carries over` : `${name.trim()} no longer carries over`), failed ? 4000 : undefined);
+    renderBudget();
   }
 
   // ---------- Insights ----------
   // The math lives in insights.js. This part only draws it.
 
   const INS = window.Insights;
-  const INS_VIEWS = [['forecast', 'Forecast'], ['trends', 'Trends'], ['year', 'Year'], ['compare', 'Compare'], ['worth', 'Net worth']];
+  const INS_VIEWS = [['forecast', 'Forecast'], ['trends', 'Trends'], ['year', 'Year'], ['compare', 'Compare'], ['worth', 'Net worth'], ['bills', 'Bills'], ['review', 'Review'], ['trips', 'Trips']];
   const insToday = () => localKey(new Date());
   const insModel = () => cached('insights:' + insToday(), () => INS.model(state.data, insToday()));
   const insForecast = () => cached('forecast:' + insToday(), () => INS.forecast(insModel(), isFixedCat));
@@ -1841,7 +1947,7 @@
     if (state.insMonth === md.month) state.insMonth = '';
     if (state.insYear === md.month.slice(0, 4)) state.insYear = '';
     if (state.insSpan === md.month.slice(0, 4)) state.insSpan = 'now';
-    const body = { forecast: insForecastHtml, compare: insCompareHtml, trends: insTrendsHtml, year: insYearHtml, worth: insWorthHtml }[v](md);
+    const body = { forecast: insForecastHtml, compare: insCompareHtml, trends: insTrendsHtml, year: insYearHtml, worth: insWorthHtml, bills: insBillListHtml, review: insReviewHtml, trips: insTripsHtml }[v](md);
     $('view-insights').innerHTML = body.hero + `<div class="ins-nav">${segHtml('ins', INS_VIEWS, v)}</div>` + body.html;
   }
 
@@ -1950,6 +2056,174 @@
     return html + '</div>';
   }
 
+  // ---- Bills: every regular charge, what it costs in a year, and price changes.
+  const EVERY = { 1: 'Monthly', 2: 'Every 2 months', 3: 'Every 3 months', 6: 'Twice a year', 12: 'Yearly' };
+  const SUBS = /subscri|streaming|software|membership|\bapps?\b|storage/i;
+  function insBillListHtml(md) {
+    const r = cached('billlist:' + insToday(), () => INS.billList(md));
+    const isSub = (b) => { const c = md.cats.get(b.category); return SUBS.test(b.category) || !!c && SUBS.test(c.group); };
+    const hasSubs = r.active.some(isSub) && !r.active.every(isSub), only = hasSubs && state.billsOnly === 'subs';
+    const list = only ? r.active.filter(isSub) : r.active, year = list.reduce((s, b) => s + b.year, 0);
+    const hero = insHero(only ? 'Subscriptions' : 'Regular bills and subscriptions', `${fmt0(year / 12)} <span class="muted small" style="font-weight:400">a month</span>`,
+      list.length ? `${fmt0(year)} a year · ${list.length} regular charge${list.length === 1 ? '' : 's'}` : 'None found yet');
+    let html = hasSubs ? `<div class="ins-span">${segHtml('bills', [['', 'Everything'], ['subs', 'Subscriptions']], only ? 'subs' : '')}</div>` : '';
+    const row = (b, line, right) => { const v = md.vendor(b.name); return `<button class="row" data-merchant="${esc(v.key)}"><div class="name"><div>${esc(v.name)}</div><div class="muted small">${line}</div></div>
+      <div class="amt bill-amt">${right}</div></button>`; };
+    const up = r.up.filter((b) => list.includes(b));
+    if (up.length) html += `<div class="section-label"><span>Price went up</span><span>+${fmt0(up.reduce((s, b) => s + (b.change.to - b.change.from) * 12 / b.every, 0))} a year</span></div><div class="card">${up.map((b) =>
+      row(b, `${fmt(b.change.from)} to ${fmt(b.change.to)} on ${dayShort(b.change.date)}`, `<span class="warn-t">+${fmt((b.change.to - b.change.from) * 12 / b.every)}</span><div class="muted small">a year</div>`)).join('')}</div>`;
+    if (list.length) html += `<div class="section-label"><span>Most a year first</span><span>${list.length}</span></div><div class="card">${list.map((b) =>
+      row(b, [b.count === 2 ? 'Twice a month' : EVERY[b.every], b.next ? `next ${dayShort(b.next)}` : `last ${dayShort(b.last)}`, esc(b.category.trim())].join(' · '),
+        `${b.varies ? 'About ' : ''}${b.varies ? fmt0(b.amount) : fmt(b.amount)}<div class="muted small">${fmt0(b.year)} a year</div>`)).join('')}</div>`;
+    else html += emptyHtml('calendar', 'No regular charges yet', 'A bill shows here once it has come in at least 3 of the last 4 months.');
+    const stopped = only ? r.stopped.filter(isSub) : r.stopped;
+    if (stopped.length) html += `<div class="section-label"><span>May have stopped</span><span>not counted</span></div><div class="card">${stopped.map((b) =>
+      row(b, `No charge since ${dayShort(b.last)}`, `${fmt0(b.amount)}<div class="muted small">a month</div>`)).join('')}</div>`;
+    html += '<div class="footnote">Found from your transactions. A yearly charge shows after it has come twice, and checks with changing names can\'t be spotted.</div>';
+    return { hero, html };
+  }
+
+  // ---- Review: a year at a glance.
+  function insReviewHtml(md) {
+    const y = insYearOf(md), r = cached(`review:${y}:${insToday()}`, () => INS.review(md, y));
+    const hero = insHero(`${y}${r.done ? ' in review' : ' so far'}`, `${fmt0(Math.abs(r.saved))} <span class="muted small" style="font-weight:400">${r.saved >= 0 ? 'left over' : 'short'}</span>`,
+      `${fmt0(r.income)} in · ${fmt0(r.spent)} spent`);
+    let html = yearNavHtml(md, y);
+    if (!r.categories.length) return { hero, html: html + emptyHtml('chart', `Nothing to review in ${y} yet`) };
+    const facts = [];
+    if (r.before !== null) { const d = r.spent - r.before; facts.push(['Spending against ' + (Number(y) - 1), signed(d)]); }
+    if (r.worth) facts.push([`Net worth since ${r.worth.from.month === `${Number(y) - 1}-12` ? `the end of ${Number(y) - 1}` : `the end of ${monthOnly(r.worth.from.month)}`}`, signed(r.worth.to.net - r.worth.from.net)]);
+    if (r.full > 1) facts.push([`Lowest month, ${monthOnly(r.low.month)}`, fmt0(r.low.spent)], [`Highest month, ${monthOnly(r.high.month)}`, fmt0(r.high.spent)]);
+    if (r.budgeted) facts.push(['Months within budget', `${r.under} of ${r.budgeted}`]);
+    if (r.often && r.often.count > 1) facts.push(['Most visited', `${esc(r.often.name)}, ${r.often.count} times`]);
+    html += `<div class="card ins-card"><div class="ins-pick first"><b>The year at a glance</b></div><div class="ins-lines">${facts.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div></div>`;
+    const top = r.categories.slice(0, 6), max = top[0].total;
+    html += `<div class="section-label"><span>Biggest categories</span><span>${y}</span></div><div class="card">${top.map((c) => `<button class="budget-item" data-trend="${esc(c.name)}"><div class="budget-top"><span>${esc(c.name.trim())}</span><span>${fmt0(c.total)} <span class="chev">›</span></span></div>
+      <div class="bar"><i style="width:${((c.total / max) * 100).toFixed(1)}%"></i></div><div class="pace">${Math.round((c.total / Math.max(1, r.spent)) * 100)}% of spending</div></button>`).join('')}</div>`;
+    if (r.changed && r.changed.rows.length) {
+      const c = r.changed, per = c.than ? '' : ' a month', span = (l) => `${monthShort(l[0])}–${monthShort(l[l.length - 1])}`;
+      html += `<div class="section-label"><span>What changed most</span><span>${c.than ? `against ${c.than}` : `${span(c.second)} against ${span(c.first)}`}</span></div><div class="card">${c.rows.slice(0, 6).map((x) =>
+        `<button class="row" data-trend="${esc(x.key)}"><div class="name"><div>${esc(x.name.trim())}</div><div class="muted small">${fmt0(x.was)} to ${fmt0(x.now)}${per}</div></div><div class="amt">${signed(x.diff)} <span class="chev">›</span></div></button>`).join('')}</div>`;
+    }
+    if (r.savings.length) html += `<div class="section-label"><span>Set aside</span><span>${y}</span></div><div class="card">${r.savings.map((g) => `<div class="fund"><div class="budget-top"><span>${esc(g.name)}</span><span>${signed(g.put).replace('+', '')} <span class="of">/ ${fmt0(g.target)}</span></span></div>
+      <div class="bar"><i style="width:${g.target ? Math.min(100, Math.max(0, (g.put / g.target) * 100)).toFixed(1) : 0}%"></i></div></div>`).join('')}</div>`;
+    const trips = (state.data.trips || []).filter((t) => t.start.startsWith(y) && t.start <= md.today).map((t) => ({ t, v: tripOf(md, t).total }));
+    if (trips.length) html += `<div class="section-label"><span>Trips</span><span>${fmt0(trips.reduce((s, x) => s + x.v, 0))}</span></div><div class="card">${trips.map(({ t, v }) => `<button class="row" data-trip="${t.row}"><div class="name"><div>${esc(t.name)}</div><div class="muted small">${tripDates(t)}</div></div><div class="amt">${fmt0(v)} <span class="chev">›</span></div></button>`).join('')}</div>`;
+    html += `<div class="section-label"><span>Where the most went</span><span>${y}</span></div><div class="card">${r.vendors.slice(0, 6).map((v) => `<button class="row" data-merchant="${esc(v.key)}"><div class="name"><div>${esc(v.name)}</div><div class="muted small">${v.count} time${v.count === 1 ? '' : 's'}</div></div><div class="amt">${fmt0(v.total)} <span class="chev">›</span></div></button>`).join('')}</div>`;
+    html += `<div class="section-label"><span>Biggest purchases</span></div><div class="card">${r.biggest.map((t) => txRowHtml(t, dayLabel(t.date))).join('')}</div>`;
+    return { hero, html };
+  }
+
+  // ---- Trips: what a trip cost, whatever categories the spending is in.
+  const tripOf = (md, t) => cached(`trip:${t.row}:${insToday()}`, () => INS.trip(md, t, state.data.trips));
+  function tripDates(t) {
+    const [a, b] = [t.start, t.end], y = a.slice(0, 4) === b.slice(0, 4) ? '' : `, ${a.slice(0, 4)}`;
+    return a === b ? `${dayShort(a)}, ${a.slice(0, 4)}` : `${dayShort(a)}${y} – ${a.slice(0, 7) === b.slice(0, 7) ? Number(b.slice(8)) : dayShort(b)}, ${b.slice(0, 4)}`;
+  }
+  function insTripsHtml(md) {
+    const trips = (state.data.trips || []).slice().sort((a, b) => b.start.localeCompare(a.start));
+    const open = trips.find((t) => t.row === state.insTrip);
+    if (open) return insTripHtml(md, open);
+    state.insTrip = 0;
+    const list = trips.map((t) => ({ t, r: tripOf(md, t) })), latest = list.find((x) => x.t.start <= md.today) || list[0];
+    const hero = latest ? insHero(esc(latest.t.name), fmt0(latest.r.total), tripDates(latest.t)) : insHero('Trips', 'What did it cost?', 'Add a trip\'s dates to find out');
+    let html = '<button class="btn-primary trip-add" id="trip-add">Add a trip</button>';
+    if (!list.length) return { hero, html: html + emptyHtml('plane', 'No trips yet', 'Enter a name and the dates. Everything you spent on those days is added up, including coffee, groceries and restaurants. You can add flights and hotels you paid for earlier.') };
+    html += `<div class="card">${list.map(({ t, r }) => `<button class="row" data-trip="${t.row}"><div class="name"><div>${esc(t.name)}</div>
+      <div class="muted small">${tripDates(t)}${r.maybe.length ? ` · ${r.maybe.length} to check` : ''}</div></div><div class="amt">${fmt0(r.total)} <span class="chev">›</span></div></button>`).join('')}</div>`;
+    return { hero, html };
+  }
+  function insTripHtml(md, t) {
+    const r = tripOf(md, t), going = t.end >= md.today, days = `${r.days} day${r.days === 1 ? '' : 's'}`;
+    const hero = insHero(`${esc(t.name)} · ${tripDates(t)}`, fmt0(r.total), t.start > md.today ? 'Paid before the trip' : `${going ? 'So far' : days} · ${fmt0(going ? r.total / Math.max(1, Math.round((Date.parse(md.today) - Date.parse(t.start)) / 864e5) + 1) : r.perDay)} a day`);
+    const pick = (x, label, counted, why) => `<div class="trip-tx">${txRowHtml(x, dayLabel(x.date) + (why ? ` · ${why}` : ''))}${x.id ? `<button class="btn-mini${counted ? '' : ' ghost'}" data-tripset="${counted ? 'in' : 'out'}" data-tid="${esc(x.id)}" aria-label="${label} ${esc(x.desc)}">${label}</button>` : ''}</div>`;
+    let html = '<button class="back-btn" id="trip-back">‹ All trips</button>';
+    if (state.data.historyFrom && !state.fullHistory && t.start < state.data.historyFrom) html += `<div class="footnote">Only spending since ${monthLabel(state.data.historyFrom.slice(0, 7))} is loaded, so this trip's total is missing some. Load older months at the bottom of Transactions.</div>`;
+    for (const [why, title] of [['before', 'Booked before this trip?'], ['after', 'Posted after you got home']]) {
+      const list = r.maybe.filter((x) => x.why === why), key = 'trip-' + why;
+      if (list.length) html += `<div class="section-label" data-list="${key}"><span>${title}</span><span>not counted</span></div><div class="card">${(state.insOpen[key] ? list : list.slice(0, 4)).map(({ t: x }) => pick(x, 'Add', true)).join('')}</div>${moreHtml(key, list.length, 4)}`;
+    }
+    if (r.items.length) {
+      const max = Math.max(1, ...r.categories.map((c) => c.total));
+      html += `<div class="section-label"><span>By category</span><span>${fmt0(r.total)}</span></div><div class="card">${r.categories.map((c) => `<div class="budget-item"><div class="budget-top"><span>${esc(c.name.trim() || 'Needs a category')}</span><span>${fmt0(c.total)}</span></div>
+        <div class="bar"><i style="width:${((Math.max(0, c.total) / max) * 100).toFixed(1)}%"></i></div></div>`).join('')}</div>`;
+      if (Math.abs(r.fromSavings) >= 1) html += `<div class="card ins-card"><div class="ins-stats">${statHtml('From savings', fmt0(r.fromSavings))}${statHtml('From monthly budgets', fmt0(r.total - r.fromSavings))}</div></div>`;
+      html += `<div class="section-label"><span>Counted</span><span>${r.items.length} transaction${r.items.length === 1 ? '' : 's'}</span></div><div class="card">${r.items.map((x) => pick(x, 'Leave out', false)).join('')}</div>`;
+    } else html += emptyHtml('plane', t.start > md.today ? 'Nothing paid yet' : 'No spending on these dates', t.start > md.today ? 'Flights and hotels you book show above once they post.' : '');
+    if (r.left.length) html += `<div class="section-label"><span>Not counted</span><span>${r.left.length}</span></div><div class="card">${r.left.map(({ t: x, why }) => pick(x, 'Add', true, why)).join('')}</div>`;
+    html += '<div class="footnote">Spending on the trip\'s dates counts by the day the bank posted it. To add anything else, open it on Transactions and pick the trip there. Categories and budgets don\'t change.</div><button class="show-more" id="trip-edit">Edit name and dates</button>';
+    return { hero, html };
+  }
+
+  const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  function openTripForm(t) {
+    state.tripEditing = t || null;
+    $('trip-title').textContent = t ? 'Edit trip' : 'New trip';
+    $('trip-name').value = t ? t.name : '';
+    $('trip-start').value = t ? t.start : '';
+    $('trip-end').value = t ? t.end : '';
+    $('trip-delete').hidden = !t;
+    $('trip-error').hidden = true;
+    $('trip-backdrop').hidden = false;
+    $('trip-sheet').hidden = false;
+  }
+  function closeTripForm() {
+    $('trip-backdrop').hidden = true;
+    $('trip-sheet').hidden = true;
+    state.tripEditing = null;
+  }
+  async function submitTrip(deleted) {
+    const t = state.tripEditing, name = $('trip-name').value.trim(), start = $('trip-start').value, end = $('trip-end').value || start;
+    const bad = (text) => { $('trip-error').textContent = text; $('trip-error').hidden = false; };
+    if (!deleted) {
+      if (!name || !isDate(start) || !isDate(end)) { bad('Enter a name and the first and last day.'); return; }
+      if (end < start) { bad('The last day is before the first day.'); return; }
+      if ((state.data.trips || []).some((x) => x !== t && x.name.toLowerCase() === name.toLowerCase())) { bad('Another trip has that name.'); return; }
+    }
+    if (deleted && !window.confirm(`Delete the trip “${t.name}”? Its transactions stay as they are.`)) return;
+    $('trip-save').disabled = $('trip-delete').disabled = true;
+    let failed = '';
+    try {
+      await source.saveTrip({ row: t ? t.row : null, original: t ? t.name : '', name, start, end, deleted: !!deleted });
+    } catch (e) { failed = e instanceof AuthError ? 'Your sign-in expired, so the trip wasn’t saved.' : (e.message || "Couldn't save the trip."); }
+    $('trip-save').disabled = $('trip-delete').disabled = false;
+    if (failed) { bad(failed); return; }   // what was typed stays in the form
+    closeTripForm();
+    toast(deleted ? 'Trip deleted' : 'Trip saved');
+    if (deleted) state.insTrip = 0;
+    await loadData({ quiet: true });
+    if (!t && !deleted && state.tab === 'insights' && state.insView === 'trips') {
+      const made = (state.data.trips || []).find((x) => x.name === name && x.start === start);
+      if (made) { state.insTrip = made.row; renderInsights(); window.scrollTo(0, 0); }
+    }
+  }
+  // Counts a transaction in a trip or leaves it out, then redraws from the lists the sheet now has.
+  async function setTripItem(row, id, counted, quiet) {
+    const t = (state.data.trips || []).find((x) => x.row === row);
+    if (!t || !id) return false;
+    try {
+      const lists = await source.setTripItem(t, id, counted);
+      const now = (state.data.trips || []).find((x) => x.row === row && x.name === t.name);
+      if (now) Object.assign(now, lists);
+    } catch (e) {
+      toast(e instanceof AuthError ? 'Your sign-in expired, so nothing changed.' : (e.message || "Couldn't change the trip."), 4000);
+      return false;
+    }
+    if (!quiet) toast(counted ? `Added to ${t.name}` : `Left out of ${t.name}`);
+    if (state.tab === 'insights') renderInsights();
+    return true;
+  }
+  // In the transaction panel: which trip this belongs to. Saved as soon as it's picked.
+  const tripFor = (t) => (state.data.trips || []).find((x) => tripOf(insModel(), x).items.some((i) => i.id === t.id));
+  async function pickTrip(row) {
+    const t = state.editing, sel = $('trip-pick'), was = tripFor(t);
+    sel.disabled = true;
+    let ok = !was || was.row === row || await setTripItem(was.row, t.id, false, !!row);
+    if (ok && row) ok = await setTripItem(row, t.id, true);
+    sel.disabled = false;
+    if (state.editing === t) renderExtras(t);
+  }
+
   const insMonthOf = (md) => (md.months.includes(state.insMonth) ? state.insMonth : md.month);
   const insYearOf = (md) => (INS.yearsOf(md).includes(state.insYear) ? state.insYear : md.month.slice(0, 4));
   function monthNavHtml(md, month) {
@@ -2054,7 +2328,8 @@
     const acct = target.acct ? insAcctName(target.acct) : '';
     const vendor = target.merchant ? t.name || md.vendorNames.get(target.merchant) || 'Vendor' : '';
     const name = `${vendor || (target.cat ? target.cat.trim() : 'All spending')}${acct ? ` · ${acct}` : ''}`;
-    const isOver = (p) => p.budget && p.spent >= p.budget + OVER_BY;
+    const avail = (p) => (p.budget || p.extra ? p.budget + p.extra : 0);   // with money carried over
+    const isOver = (p) => (p.budget || p.extra) && p.spent >= avail(p) + OVER_BY;
     const months = (n) => `${n} full month${n === 1 ? '' : 's'}`;
     const per = (v, label) => `${fmt0(v)} <span class="muted small" style="font-weight:400">${label}</span>`;
     const overLine = t.budgeted ? `Over budget in ${t.over} of ${months(t.budgeted)}` : '';
@@ -2062,8 +2337,8 @@
     const cur = t.points.find((p) => p.month === sel);
     let hero;
     if (one) {
-      const d = cur.spent - cur.budget;
-      hero = insHero(esc(name), per(cur.spent, `in ${monthLabel(month)}`), cur.budget ? (Math.abs(d) < 1 ? 'Right on budget' : `${fmt0(Math.abs(d))} ${d > 0 ? 'over' : 'under'} the ${fmt0(cur.budget)} budget`) : t.full ? `Usually ${fmt0(t.average)} a month` : 'So far this month');
+      const d = cur.spent - avail(cur);
+      hero = insHero(esc(name), per(cur.spent, `in ${monthLabel(month)}`), cur.budget || cur.extra ? (Math.abs(d) < 1 ? 'Right on budget' : `${fmt0(Math.abs(d))} ${d > 0 ? 'over' : 'under'} the ${fmt0(avail(cur))} budget${Math.abs(cur.extra) >= 1 ? ', with carry-over' : ''}`) : t.full ? `Usually ${fmt0(t.average)} a month` : 'So far this month');
     } else if (mode) {
       hero = insHero(esc(name), per(t.total, `in ${mode}${mode === thisYear && md.today.slice(5) < '12-31' ? ' so far' : ''}`), [t.full ? `${fmt0(t.average)} a month` : '', overLine].filter(Boolean).join(' · ') || 'So far this month');
     } else {
@@ -2076,11 +2351,11 @@
       <button class="ins-select" id="ins-vendor" aria-label="Vendor: ${esc(vendor || 'all')}">${esc(vendor || 'All vendors')}</button></div>
       <select id="ins-acct" class="ins-select" aria-label="Account"><option value="">All accounts</option>${insAccounts().map((x) => `<option value="${esc(x.key)}"${x.key === target.acct ? ' selected' : ''}>${esc(insAcctName(x.key))}</option>`).join('')}</select>`;
     const budgets = t.points.filter((p) => p.budget), budget = budgets.reduce((s, p) => s + p.budget, 0);
-    const shownBudget = cur ? cur.budget : budgets.length === t.points.length ? budget : 0;
+    const shownBudget = cur ? avail(cur) : budgets.length === t.points.length ? budget : 0;
     const spanName = cur ? monthLabel(sel) : mode || `Last ${t.points.length} months`;
     html += `<div class="card ins-card"><div class="ins-key"><span><i class="k-s1"></i>Spent</span>${budgets.length ? '<span><i class="k-over"></i>Over budget</span><span><i class="k-dash"></i>Budget</span>' : ''}</div>
-      ${barsHtml(t.points.map((p) => ({ month: p.month, bars: [{ v: p.spent, cls: isOver(p) ? 'ch-over' : 'ch-s1' }], mark: p.budget,
-        label: `${monthLabel(p.month)}: ${fmt0(p.spent)}${p.budget ? ` of ${fmt0(p.budget)} budget` : ''}` })), sel, `${name} by month`)}
+      ${barsHtml(t.points.map((p) => ({ month: p.month, bars: [{ v: p.spent, cls: isOver(p) ? 'ch-over' : 'ch-s1' }], mark: Math.max(0, avail(p)),
+        label: `${monthLabel(p.month)}: ${fmt0(p.spent)}${avail(p) ? ` of ${fmt0(avail(p))} budget` : ''}` })), sel, `${name} by month`)}
       <div class="ins-pick"><b>${spanName}</b><span>${fmt0(cur ? cur.spent : t.total)}${shownBudget ? ` <span class="of">of ${fmt0(shownBudget)}</span>` : ''}</span></div>
       <div class="muted small">${one ? `Tap ${monthOnly(month)} again to see all of ${month.slice(0, 4)}.` : 'Tap a month to see just that month.'}</div></div>`;
     if (target.merchant && t.count) html += `<div class="card ins-card"><div class="ins-stats">${statHtml('Purchases', String(t.count))}${statHtml('Average each', fmt(t.total / t.count))}</div></div>`;
@@ -2331,7 +2606,7 @@
     const target = (o) => ({ ...o, acct: state.insView === 'trends' ? state.insTarget.acct || '' : '' });
     const redraw = () => renderInsights();
     // From Compare, Trends opens on the period being compared. From Forecast, on its usual view.
-    const spanFrom = () => (state.insView === 'trends' ? state.insSpan : state.insView === 'year' ? insYearOf(insModel()) : state.insView !== 'compare' ? 'now' : state.insPeriod === 'year' ? insYearOf(insModel()) : 'month');
+    const spanFrom = () => (state.insView === 'trends' ? state.insSpan : state.insView === 'year' || state.insView === 'review' ? insYearOf(insModel()) : state.insView !== 'compare' ? 'now' : state.insPeriod === 'year' ? insYearOf(insModel()) : 'month');
     // Trends' picker: 'YYYY-MM', 'YYYY', or '' for the last 12 months.
     const setWhen = (v) => {
       if (v.length === 7) { state.insSpan = 'month'; state.insMonth = v; } else state.insSpan = v;
@@ -2341,7 +2616,21 @@
     view.onclick = (e) => {
       const hit = (sel) => e.target.closest(sel);
       let b;
-      if ((b = hit('[data-ins]'))) { state.insView = b.dataset.ins; state.insOpen = {}; state.insPick = ''; redraw(); window.scrollTo(0, 0); return; }
+      if ((b = hit('[data-tripset]'))) {
+        for (const x of view.querySelectorAll('[data-tripset]')) x.disabled = true;   // one change at a time
+        setTripItem(state.insTrip, b.dataset.tid, b.dataset.tripset === 'in').then((ok) => { if (!ok) redraw(); });
+        return;
+      }
+      if ((b = hit('[data-trip]'))) { state.insView = 'trips'; state.insTrip = Number(b.dataset.trip); state.insOpen = {}; redraw(); window.scrollTo(0, 0); return; }
+      if (hit('#trip-add')) { openTripForm(null); return; }
+      if (hit('#trip-edit')) { openTripForm(state.data.trips.find((t) => t.row === state.insTrip)); return; }
+      if (hit('#trip-back')) { state.insTrip = 0; redraw(); window.scrollTo(0, 0); return; }
+      if ((b = hit('[data-bills]'))) { state.billsOnly = b.dataset.bills; redraw(); return; }
+      if ((b = hit('[data-ins]'))) {
+        // In January the year worth reviewing is the one that just ended.
+        if (b.dataset.ins === 'review' && state.insView !== 'review' && !state.insYear) { const md = insModel(), last = String(Number(md.month.slice(0, 4)) - 1); if (md.month.slice(5) === '01' && INS.yearsOf(md).includes(last)) state.insYear = last; }
+        state.insTrip = 0;
+        state.insView = b.dataset.ins; state.insOpen = {}; state.insPick = ''; redraw(); window.scrollTo(0, 0); return; }
       if ((b = hit('[data-when]'))) { setWhen(b.dataset.when); return; }
       if ((b = hit('[data-period]'))) { state.insPeriod = b.dataset.period; state.insOpen = {}; redraw(); return; }
       if ((b = hit('[data-worth]'))) { state.insWorth = b.dataset.worth; state.insPick = ''; redraw(); return; }
@@ -3059,7 +3348,7 @@
     const ptr = $('ptr');
     let y0 = null, dy = 0;
     const blocked = () => $('app').hidden || !$('sheet').hidden || !$('review').hidden || !$('lock').hidden ||
-      !$('split-sheet').hidden || !$('goal-sheet').hidden || !$('manual-sheet').hidden || !$('vendor-sheet').hidden || !$('budget-sheet').hidden;
+      !$('split-sheet').hidden || !$('goal-sheet').hidden || !$('trip-sheet').hidden || !$('manual-sheet').hidden || !$('vendor-sheet').hidden || !$('budget-sheet').hidden;
     document.addEventListener('touchstart', (e) => {
       if (window.scrollY > 0 || blocked() || state.loading) { y0 = null; return; }
       y0 = e.touches[0].clientY; dy = 0;
@@ -3321,13 +3610,19 @@
   // (or by choosing a category); Cancel throws both away.
   function renderExtras(t) {
     const canSplit = !!(t.id && t.amount && source.splitTransaction);
-    const show = !state.picking && (state.data.hasAsk || canSplit);
+    const show = !state.picking && (state.data.hasAsk || canSplit || !!(state.data.trips || []).length);
     $('tx-extras').hidden = !show;
     if (show) {
       $('ask-row').hidden = !state.data.hasAsk;
       $('ask-toggle').textContent = state.pendingAsk ? 'Asked ✓' : 'Ask';
       $('ask-toggle').classList.toggle('on', state.pendingAsk);
       $('split-row').hidden = !canSplit;
+      const trips = (state.data.trips || []).slice().sort((a, b) => b.start.localeCompare(a.start));
+      $('trip-row').hidden = !trips.length || !t.id;
+      if (trips.length && t.id) {
+        const cur = tripFor(t);
+        $('trip-pick').innerHTML = `<option value="">None</option>${trips.map((x) => `<option value="${x.row}"${x === cur ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}`;
+      }
     }
     updateSheetSave();
   }
@@ -3695,6 +3990,7 @@
     };
     $('filter-btn').onclick = () => { state.filtersOpen = !state.filtersOpen; renderTxControls(); };
     $('tx-show').onchange = (e) => { state.show = e.target.value; state.limit = PAGE_SIZE; renderTx(); };
+    $('trip-pick').onchange = (e) => pickTrip(Number(e.target.value) || 0);
     $('tx-extras').onclick = (e) => {
       const t = state.editing;
       if (!t) return;
@@ -3779,6 +4075,7 @@
         }
         return;
       }
+      if (e.target.closest('#carry-toggle')) { toggleCarry(); return; }
       if (e.target.closest('#budget-back')) { state.budgetCat = null; renderBudget(); window.scrollTo(0, 0); return; }
       const item = e.target.closest('.budget-item');
       if (item) { state.budgetCat = item.dataset.cat; renderBudget(); window.scrollTo(0, 0); return; }
@@ -3860,6 +4157,12 @@
     $('budget-fill-btn').onclick = fillBudgetForm;
     $('budget-fill').onkeydown = (e) => { if (e.key === 'Enter') fillBudgetForm(); };
     $('budget-save').onclick = submitBudget;
+    $('trip-cancel').onclick = closeTripForm;
+    $('trip-backdrop').onclick = closeTripForm;
+    $('trip-save').onclick = () => submitTrip(false);
+    $('trip-delete').onclick = () => submitTrip(true);
+    // Picking the first day fills in the last, so the calendar opens on the right month.
+    $('trip-start').onchange = () => { const a = $('trip-start').value; if (a && (!$('trip-end').value || $('trip-end').value < a)) $('trip-end').value = a; };
     $('goal-cancel').onclick = closeGoalForm;
     $('goal-backdrop').onclick = closeGoalForm;
     $('split-backdrop').onclick = closeSplit;
@@ -3907,7 +4210,7 @@
   // ---------- Start ----------
 
   // Something open or saving that a reload or sign-in redirect would throw away.
-  const busy = () => writing > 0 || !$('sheet').hidden || !$('review').hidden || !$('goal-sheet').hidden || !$('split-sheet').hidden || !$('manual-sheet').hidden || !$('budget-sheet').hidden;
+  const busy = () => writing > 0 || !$('sheet').hidden || !$('review').hidden || !$('goal-sheet').hidden || !$('trip-sheet').hidden || !$('split-sheet').hidden || !$('manual-sheet').hidden || !$('budget-sheet').hidden;
 
   function start() {
     bind();

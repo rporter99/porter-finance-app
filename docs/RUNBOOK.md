@@ -63,11 +63,17 @@ The automation adds the budget columns for the new year on December 28 as a copy
 | Investment contributions | `Last digits or account name = monthly amount = yearly growth %`, separated by semicolons. Add `= work` when the money goes in through work and not from the household budget |
 | Loan payments | `Last digits or account name = monthly payment = yearly interest rate %`, separated by semicolons. Principal and interest only, no escrow |
 | Monthly summary: card allowances | `Name = allowance category = last digits of that person's cards`, people separated by semicolons |
+| Carry-over categories | Category names separated by semicolons. Turned on and off in the app (Budget, tap a category). What is left or overspent since January is added to the month's budget in the app, the budget alerts, the weekly summary and the monthly email |
+| Weekly summary day | Day of the week for the phone summary (Sunday if the row is missing): what is left to spend, bills in the next 7 days, how many to review. "No" turns it off |
 | Create next year's budget | Yes/No. From December 28 to January 7, adds the new year's 12 budget columns if they aren't there |
 | Backups to keep / Quiet hours / Also email alerts | Housekeeping |
 | Photo: Accounts / Budget / Transactions / Connections | Optional direct https image links for the header photos ("Connections" is the To do tab) |
 | Photo: Insights | Optional, same idea. `setup` doesn't add this row, so type it in yourself. Blank or missing = the built-in Accounts photo |
 | Fixed bill categories | Optional, comma-separated category names. These are left out of the Budget "Everyday" chart and get Paid / Not paid yet instead of a pace check. The Insights forecast also treats them as bills, not everyday spending. Blank = the app guesses (mortgage, rent, insurance, utilities, phone, internet, subscriptions, loans, charity, donations, tax…) |
+
+## Adding a trip
+
+Insights → Trips → Add a trip, with the first and last day. Everything spent on those days is counted. Tap Add next to flights and hotels paid for earlier, and Leave out for anything that wasn't part of the trip. The bank's posting date decides the day, so check the "Posted after you got home" list. One transaction can also be added from its own panel ("Part of a trip").
 
 ## Things that have gone wrong, and the fix
 

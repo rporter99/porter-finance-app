@@ -23,6 +23,7 @@
  *   - Bills and subscriptions: late bills, price changes, new subscriptions.
  *   - 15th and 22nd: budget pacing. Mondays: AutoCat rule suggestions and work
  *     reimbursements. First day of each quarter: update your manual accounts.
+ *   - Sundays: a phone summary of what's left to spend, bills ahead and what to review.
  *
  * Alerts go to your phone through Pushover (menu: Automation > Set up phone alerts),
  * or by email until Pushover is set up. Every alert is also listed on the "Alerts"
@@ -65,6 +66,8 @@ const SETTINGS = [
   ['Monthly summary: savings targets', '', 'Name = last digits = monthly amount. Separate targets with semicolons. Example: Travel = 1234 = 500'],
   ['Monthly summary: travel account', '', 'Last digits of the travel savings account.'],
   ['Monthly summary: card allowances', '', 'Name = allowance category = last digits of that person\'s cards. Separate people with semicolons. Example: Pat = Pat Allowance = 1111, 2222'],
+  ['Carry-over categories', '', 'Categories whose unused budget rolls into the next month, separated by semicolons. Turned on and off in the app (Budget, tap a category).'],
+  ['Weekly summary day', 'Sunday', 'Day of the week for a phone alert with what is left to spend, bills in the next 7 days and anything to review. "No" turns it off.'],
   ['Create next year\'s budget', 'Yes', 'Yes or No. On December 28, adds next year\'s 12 budget columns to the Categories tab, copied from this year.'],
   ['Ignore accounts for connection alerts', '', 'Accounts to leave out of "stopped updating" alerts: last 4 digits (like 1234) or exact names, separated by commas.'],
 ];
@@ -228,6 +231,7 @@ function dailyChecks_() {
   // From December 28, and in the first week of January in case those runs were missed.
   if (ctx.today.slice(5) >= '12-28' || ctx.today.slice(5) <= '01-07') safely_('Next year\'s budget', () => createNextYearBudget_(ctx));
   safely_('Monthly summary', () => checkMonthlySummary_(ctx));
+  safely_('Weekly summary', () => checkWeeklySummary_(ctx));
 }
 
 function safely_(name, fn) {
@@ -486,11 +490,19 @@ function checkBills_(ctx) {
 
 function checkPacing_(ctx) {
   const recurring = new Set(findRecurring(ctx.txns, ctx.today, ctx.catTypes).map((r) => r.key));
-  const res = budgetPacing(ctx.txns, ctx.categories, ctx.today, recurring, paidFromSavings(ctx.categories, ctx.settings['Monthly summary: savings targets']));
+  const res = budgetPacing(ctx.txns, ctx.categories, ctx.today, recurring, paidFromSavings(ctx.categories, ctx.settings['Monthly summary: savings targets']),
+    carriedIn(ctx.txns, ctx.categories, ctx.settings, ctx.today.slice(0, 7)));
   if (!res.onPace.length && !res.over.length) return;
   const lines = res.onPace.slice(0, 5).map((c) => `${c.name.trim()}: heading for ${money_(c.projected)} of ${money_(c.budget)}`)
     .concat(res.over.slice(0, 5).map((c) => `${c.name.trim()}: already ${money_(c.spent - c.budget)} over`));
   notify_('pace:' + ctx.today, 'budget', 'Budget check', lines.join('\n'));
+}
+
+function checkWeeklySummary_(ctx) {
+  const day = String(ctx.settings['Weekly summary day'] || '').trim().toLowerCase().slice(0, 3);
+  if (day.length < 3 || day !== WEEKDAYS[weekday(ctx.today)].toLowerCase()) return;
+  const w = weeklySummary(ctx);
+  notify_('week:' + ctx.today, 'weekly', w.title, w.message);
 }
 
 function checkReimbursements_(ctx) {
@@ -711,7 +723,7 @@ function loadContext_() {
     id: head.indexOf('Transaction ID'), date: head.indexOf('Date'), desc: head.indexOf('Description'),
     full: head.indexOf('Full Description'), amount: head.indexOf('Amount'), account: head.indexOf('Account'),
     category: head.indexOf('Category'), added: head.indexOf('Date Added'), note: head.indexOf('Note'),
-    number: head.indexOf('Account #'),
+    number: head.indexOf('Account #'), reviewed: head.indexOf('Reviewed'), ask: head.indexOf('Ask'),
   };
   const seenDates = new Map();   // formatDate is slow; the same few hundred dates repeat
   const key = (d) => {
@@ -736,6 +748,7 @@ function loadContext_() {
       number: col.number < 0 ? '' : String(v[col.number] || ''),
       category: String(v[col.category] || ''),
       note: col.note < 0 ? '' : String(v[col.note] || ''),
+      reviewed: col.reviewed >= 0 && !!String(v[col.reviewed] || '').trim(), ask: col.ask >= 0 && !!String(v[col.ask] || '').trim(),
       added: col.added >= 0 && v[col.added] instanceof Date ? v[col.added].getTime() : null,
     });
   }
@@ -1240,16 +1253,17 @@ function newChargeAlerts(txns, watermark, opts) {
 /**
  * Categories on pace to go over this month. Bills (recurring charges) count as-is;
  * everything else is projected from the pace so far. Categories in `aside` are paid from savings, so they are skipped.
+ * `carried` is what each carry-over category brings in from earlier months.
  */
-function budgetPacing(txns, categories, today, recurringKeys, aside) {
+function budgetPacing(txns, categories, today, recurringKeys, aside, carried) {
   const month = today.slice(0, 7);
   const day = Number(today.slice(8, 10));
   const days = daysInMonth(month);
   const onPace = [], over = [];
   categories.forEach((c) => {
     if (c.hidden || !/expense/i.test(c.type) || (aside && aside.has(c.name))) return;
-    const budget = c.budgets[month] || 0;
-    if (!budget) return;
+    const extra = (carried && carried.get(c.name)) || 0, budget = (c.budgets[month] || 0) + extra;
+    if (!budget && !extra) return;
     let fixed = 0, variable = 0;
     txns.forEach((t) => {
       if (t.category !== c.name || t.date.slice(0, 7) !== month) return;
@@ -1263,6 +1277,78 @@ function budgetPacing(txns, categories, today, recurringKeys, aside) {
   onPace.sort((a, b) => (b.projected - b.budget) - (a.projected - a.budget));
   over.sort((a, b) => (b.spent - b.budget) - (a.spent - a.budget));
   return { onPace, over };
+}
+
+/**
+ * Budget brought into a month, by category name, for the "Carry-over categories" setting: what was
+ * left (or overspent) since January. Starts over each January. Must match carriedIn in the app's insights.js.
+ */
+function carriedIn(txns, categories, settings, month) {
+  const names = new Set(String(settings['Carry-over categories'] || '').split(';').map((n) => n.trim().toLowerCase()).filter(Boolean));
+  const out = new Map(), from = month.slice(0, 4) + '-01';
+  if (!names.size || month === from) return out;
+  const aside = paidFromSavings(categories, settings['Monthly summary: savings targets']);
+  categories.forEach((c) => {
+    if (c.hidden || !/expense/i.test(c.type) || aside.has(c.name) || !names.has(c.name.trim().toLowerCase())) return;
+    let left = 0;
+    for (let m = from; m < month; m = addMonths(m, 1)) left += c.budgets[m] || 0;
+    out.set(c.name, left);
+  });
+  txns.forEach((t) => { if (out.has(t.category) && t.date.slice(0, 7) >= from && t.date.slice(0, 7) < month) out.set(t.category, out.get(t.category) + t.amount); });
+  out.forEach((v, k) => out.set(k, Math.round(v * 100) / 100));
+  return out;
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function weekday(key) { return new Date(key + 'T00:00:00Z').getUTCDay(); }
+function shiftDays(key, n) { return new Date(Date.parse(key + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
+
+/** Regular bills expected in the next `days` days and not paid yet, soonest first. */
+function billsAhead(txns, today, catTypes, days) {
+  const end = shiftDays(today, days - 1), out = [];
+  findRecurring(txns, today, catTypes).forEach((b) => {
+    if (!b.established || daysBetween(b.lastDate, today) > 45) return;
+    [today.slice(0, 7), addMonths(today.slice(0, 7), 1)].forEach((m) => {
+      const due = `${m}-${String(Math.min(b.day, daysInMonth(m))).padStart(2, '0')}`;
+      if (due < today || due > end) return;
+      const times = Math.max.apply(null, [addMonths(m, -1), addMonths(m, -2)].map((x) => b.perMonth.get(x) || 0));
+      const paid = b.dates.filter((d) => d.slice(0, 7) === m).length;
+      // A bill charged twice a month counts until both have come.
+      if (times > 1 ? paid >= times : paid || b.dates.some((d) => d < due && daysBetween(d, due) <= 12)) return;
+      out.push({ name: b.name, date: due, amount: usualAmount(b.amounts.slice(-4)) });
+    });
+  });
+  return out.sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
+}
+
+/** The weekly phone alert: what's left this month (the Budget screen's number), bills ahead, and what to review. */
+function weeklySummary(ctx) {
+  const month = ctx.today.slice(0, 7), day = Number(ctx.today.slice(8, 10)), left = daysInMonth(month) - day + 1;
+  const aside = paidFromSavings(ctx.categories, ctx.settings['Monthly summary: savings targets']);
+  const carried = carriedIn(ctx.txns, ctx.categories, ctx.settings, month);
+  const mine = new Set(ctx.categories.filter((c) => !c.hidden && /expense/i.test(c.type) && !aside.has(c.name)).map((c) => c.name));
+  let budget = 0, spent = 0, week = 0;
+  ctx.categories.forEach((c) => { if (mine.has(c.name)) budget += (c.budgets[month] || 0) + (carried.get(c.name) || 0); });
+  const since = shiftDays(ctx.today, -7);
+  ctx.txns.forEach((t) => {
+    if (!mine.has(t.category) || t.date > ctx.today) return;
+    if (t.date.slice(0, 7) === month) spent -= t.amount;
+    if (t.date >= since && t.date < ctx.today) week -= t.amount;
+  });
+  const usd = (v) => '$' + Math.round(Math.abs(v)).toLocaleString('en-US'), rest = budget - spent;
+  const days = `${left} day${left === 1 ? '' : 's'} to go`;
+  const title = !budget ? `${usd(spent)} spent this month` : rest >= 0 ? `${usd(rest)} left this month` : `${usd(rest)} over budget this month`;
+  const lines = [`Spent ${usd(spent)}${budget ? ` of ${usd(budget)}` : ''}, ${days}. Last 7 days: ${week < 0 ? '-' : ''}${usd(week)}.`];
+  const bills = billsAhead(ctx.txns, ctx.today, ctx.catTypes, 7);
+  if (bills.length) {
+    lines.push(`Bills this week: ${bills.slice(0, 6).map((b) => `${b.name.split(',')[0].trim()} ${usd(b.amount)} (${WEEKDAYS[weekday(b.date)]})`).join(', ')}${bills.length > 6 ? ` and ${bills.length - 6} more` : ''}.`);
+  } else lines.push('No regular bills expected this week.');
+  // The same count as the app's review queue, over the months the app loads.
+  const months13 = addMonths(month, -12), lastJan = Number(month.slice(0, 4)) - 1 + '-01';
+  const start = lastJan >= '2026-01' && lastJan < months13 ? lastJan : months13;
+  const queue = ctx.txns.filter((t) => t.date.slice(0, 7) >= start && ((!t.category && !t.reviewed) || t.ask)).length;
+  if (queue) lines.push(`${queue} transaction${queue === 1 ? '' : 's'} to review.`);
+  return { title, message: lines.join('\n'), bills, queue, budget, spent, week };
 }
 
 /** Work expenses (last 12 months) not yet covered by reimbursements, oldest first. */
@@ -1396,10 +1482,12 @@ function monthlySummary(ctx, month) {
     }
   });
   const shown = ctx.categories.filter((c) => !c.hidden && !aside.has(c.name));
-  const budget = (re) => shown.filter((c) => re.test(c.type)).reduce((s, c) => s + (c.budgets[month] || 0), 0);
+  const carried = carriedIn(ctx.txns, ctx.categories, set, month);   // empty unless a category carries over
+  const budgetOf = (c) => (c.budgets[month] || 0) + (carried.get(c.name) || 0);
+  const budget = (re) => shown.filter((c) => re.test(c.type)).reduce((s, c) => s + budgetOf(c), 0);
   const min = num_(set['Monthly summary: overspent minimum ($)'], 250);
   const over = shown.filter((c) => /expense/i.test(c.type))
-    .map((c) => ({ name: c.name.trim(), budget: c.budgets[month] || 0, spent: spentBy.get(c) || 0 }))
+    .map((c) => ({ name: c.name.trim(), budget: budgetOf(c), spent: spentBy.get(c) || 0 }))
     .map((c) => Object.assign(c, { over: c.spent - c.budget })).filter((c) => c.over >= 0.01)
     .sort((a, b) => b.over - a.over);
   const big = over.filter((c) => c.over >= min), small = over.filter((c) => c.over < min);
@@ -1422,7 +1510,7 @@ function monthlySummary(ctx, month) {
     const mine = digits(d).flatMap((x) => byDigits(x)).filter((a) => cards.includes(a) && !used.has(a));
     mine.forEach((a) => used.add(a));
     const c = types.get(category);
-    return { name, allowance: c ? c.budgets[month] || 0 : 0, cards: mine.map((a) => ({ name: a.name.trim(), owed: -a.balance })), owed: -sum(mine) };
+    return { name, allowance: c ? budgetOf(c) : 0, cards: mine.map((a) => ({ name: a.name.trim(), owed: -a.balance })), owed: -sum(mine) };
   });
   const quietDays = num_(set['Quiet account alert (days)'], 5);
   const others = cards.filter((a) => !used.has(a) && Math.abs(a.balance) >= 0.005).map((a) => ({ name: a.name.trim(), owed: -a.balance }));

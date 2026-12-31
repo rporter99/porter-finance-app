@@ -644,6 +644,20 @@ button.acct-row { font: inherit; color: inherit; }
 .hero.photo-insights .big .small { letter-spacing: 0; }
 .ins-nav .seg { display: flex; margin-bottom: 14px; }
 .ins-nav .seg button { flex: 1 1 auto; padding: 7px 4px; white-space: nowrap; }
+/* Eight screens: two rows of four */
+.ins-nav .seg { display: grid; grid-template-columns: repeat(4, 1fr); }
+/* Trips and carry-over */
+.bill-amt { text-align: right; }
+.bill-amt .small { font-weight: 400; }
+.trip-add { width: 100%; margin-bottom: 14px; }
+.trip-tx { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.trip-tx:last-child { border-bottom: 0; }
+.trip-tx .tx { flex: 1 1 0; min-width: 0; border-bottom: 0; }
+.trip-tx .btn-mini { flex-shrink: 0; padding: 6px 10px; }
+.trip-pick { max-width: 62%; border: 0; border-radius: 10px; background: var(--card); color: var(--text); font: inherit; font-size: 16px; padding: 7px 10px; }
+.carry-card { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.carry-card .name { flex: 1; }
+.carry-card .btn-mini { min-width: 52px; }
 .ins-span .seg { display: flex; margin-bottom: 14px; }
 .ins-span .seg button { flex: 1 1 0; white-space: nowrap; }
 .ins-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }

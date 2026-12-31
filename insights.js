@@ -214,9 +214,29 @@ window.Insights = (() => {
       && !/brokerage|credit card/i.test(t.category)).map((t) => t.amount));
   }
 
+  // Categories whose unused budget rolls into the next month ("Carry-over categories" in the sheet's
+  // settings, separated by semicolons). What was left, or overspent, since January is added to the
+  // month's budget. It starts over each January, when the new year's budget begins. Money paid from
+  // savings has no monthly budget, so it never carries. Follows carriedIn in the automation script.
+  const parseCarry = (text) => String(text || '').split(';').map(low).filter(Boolean);
+  const carries = (data, c) => (data.carry || []).includes(low(c.name)) && !c.hidden && /expense/i.test(c.type) && !fundOf(data, c);
+  function carriedIn(data, c, month) {
+    const from = `${month.slice(0, 4)}-01`;
+    if (month === from || !carries(data, c)) return 0;
+    // Without the whole year loaded the sum would be wrong, so nothing is carried.
+    if (data.historyFrom && data.historyFrom.slice(0, 7) > from) return 0;
+    let left = 0;
+    for (const m of monthRange(from, addMonths(month, -1))) left += (c.budgets && c.budgets[m]) || 0;
+    for (const t of data.txns) if (t.category === c.name && t.date.slice(0, 7) >= from && t.date.slice(0, 7) < month) left += t.amount;
+    return Math.round(left * 100) / 100;
+  }
+
   const spentIn = (md, name, m) => (md.byCat.get(name) || {})[m] || 0;
   const totalIn = (md, m) => { let s = 0; for (const row of md.byCat.values()) s += row[m] || 0; return s; };
   const budgetOf = (md, name, m) => { const c = md.cats.get(name); return (c && c.budgets && c.budgets[m]) || 0; };
+  // A month's budget with anything carried over: what Budget, Forecast and a month on Compare use.
+  // Year totals use the plain budgets, since carried money would be counted twice.
+  const availableIn = (md, name, m) => { const c = md.cats.get(name); return c ? budgetOf(md, name, m) + carriedIn(md.data, c, m) : 0; };
   const totalBudget = (md, m) => sum(expenseCats(md).map((c) => budgetOf(md, c.name, m)));
   const expenseCats = (md) => [...md.cats.values()].filter((c) => !c.hidden && /expense/i.test(c.type));
 
@@ -322,7 +342,7 @@ window.Insights = (() => {
     const rows = [];
     for (const c of expenseCats(md)) {
       if (md.aside.has(c.name)) continue;
-      const budget = budgetOf(md, c.name, month), spent = spentIn(md, c.name, month);
+      const budget = availableIn(md, c.name, month), spent = spentIn(md, c.name, month);
       const billsLeft = sum(list.due.filter((b) => b.category === c.name).map((b) => b.amount));
       let toCome = billsLeft, reserved = billsLeft;
       if (isFixed(c.name)) {
@@ -355,6 +375,162 @@ window.Insights = (() => {
     }
     const budget = total('budget'), spent = total('spent'), reserved = total('reserved');
     return { month, day, dim, rows, budget, spent, projected: total('projected'), reserved, safe: budget - spent - reserved, cum, typical: typicalMonth(md, dim), aside: sum([...md.aside].map((n) => spentIn(md, n, month))), bills: list };
+  }
+
+  // Every regular charge with what it costs in a year: monthly bills, plus those that come every few
+  // months or once a year. A monthly bill with no charge for a while is listed as maybe stopped.
+  const newAmount = (now, was) => Math.abs(now - was) > Math.max(1, was * 0.03);
+  // The last time a steady price changed: the same amount twice or more, then a new one.
+  function priceChange(list) {
+    const v = list.map((t) => -t.amount);
+    for (let i = v.length - 1; i >= 2; i--) {
+      if (Math.abs(v[i - 1] - v[i - 2]) > 0.5 || !newAmount(v[i], v[i - 1])) continue;
+      const after = v.slice(i + 1);
+      // One charge far from the old price may be an extra payment, so a big jump has to repeat.
+      if (!after.length && Math.abs(v[i] - v[i - 1]) > v[i - 1] * 0.5) return null;
+      return after.every((x) => Math.abs(x - v[i]) <= 0.5) ? { from: v[i - 1], to: v[i], date: list[i].date } : null;
+    }
+    return null;
+  }
+  // A shop visited about once a month isn't a bill: a bill has a steady amount or a steady day.
+  function isRegular(b) {
+    const spread = (a) => { const m = median(a); return { m, off: median(a.map((x) => Math.abs(x - m))) }; };
+    const last = b.list.slice(-6), amt = spread(last.map((t) => -t.amount)), day = spread(last.map((t) => Number(t.date.slice(8, 10))));
+    return amt.off <= amt.m * 0.1 || day.off <= 3;
+  }
+  function billList(md) {
+    const { today, month } = md;
+    const active = [], stopped = [];
+    const monthly = new Set(md.bills.map((b) => b.key));
+    const due = new Map();
+    const { due: now, soon } = bills(md);
+    for (const b of [...now, ...soon]) if (!due.has(b.key)) due.set(b.key, b.date);
+    for (const b of md.bills) {
+      if (!isRegular(b)) continue;
+      const last = b.list[b.list.length - 1];
+      const row = { key: b.key, name: b.name, category: b.category, last: last.date, every: 1, count: b.count, amount: b.amount,
+        next: due.get(b.key) || unpaidDates(b, addMonths(month, 1))[0] || '', change: b.count === 1 ? priceChange(b.list) : null };
+      // The newest price is what the next one will cost.
+      if (row.change) row.amount = row.change.to;
+      const vals = b.list.slice(-4).map((t) => -t.amount);
+      row.varies = !row.change && Math.max(...vals) - Math.min(...vals) > Math.max(1, b.amount * 0.03);
+      row.year = row.amount * b.count * 12;
+      if (daysBetween(last.date, today) > 45) stopped.push(row); else active.push(row);
+    }
+    const byKey = new Map();
+    for (const t of md.expenses) {
+      if (t.amount >= 0 || md.aside.has(t.category)) continue;   // flights every few months aren't a bill
+      const k = merchantKey(t.desc);
+      if (k.length < 3 || monthly.has(k)) continue;
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push(t);
+    }
+    byKey.forEach((list, key) => {
+      list.sort((a, b) => a.date.localeCompare(b.date));
+      const gaps = list.slice(1).map((t, i) => daysBetween(list[i].date, t.date)), gap = median(gaps);
+      const v = list.map((t) => -t.amount), usual = median(v), last = list[list.length - 1];
+      const every = [[2, 55, 67], [3, 83, 99], [6, 170, 196], [12, 350, 380]].find(([, lo, hi]) => gap >= lo && gap <= hi);
+      if (!every || gaps.length < (every[0] === 12 ? 1 : 2) || gaps.some((g) => Math.abs(g - gap) > 12)) return;
+      if (v.some((x) => Math.abs(x - usual) > usual * (every[0] === 12 ? 0.2 : 0.5)) || daysBetween(last.date, today) > gap + 20) return;
+      const next = new Date(Date.parse(last.date + 'T00:00:00Z') + Math.round(gap) * 86400000).toISOString().slice(0, 10);
+      const was = v[v.length - 2], steady = v.slice(0, -1).every((x) => Math.abs(x - was) <= 0.5);
+      active.push({ key, name: last.desc, category: last.category, last: last.date, every: every[0], count: 1, amount: v[v.length - 1], next: next >= today ? next : '',
+        change: steady && newAmount(v[v.length - 1], was) ? { from: was, to: v[v.length - 1], date: last.date } : null,
+        varies: !steady, year: v[v.length - 1] * (12 / every[0]) });
+    });
+    const order = (a, b) => b.year - a.year || a.name.localeCompare(b.name);
+    const since = addMonths(month, -11) + '-01';
+    return { active: active.sort(order), stopped: stopped.sort(order), year: sum(active.map((b) => b.year)),
+      up: active.filter((b) => b.change && b.change.to > b.change.from && b.change.date >= since) };
+  }
+
+  // A year in review. Averages and the best and worst months use finished months only.
+  function review(md, y) {
+    const months = yearMonths(md, y), lastDay = Number(md.today.slice(8, 10)) === daysInMonth(md.month);
+    const full = months.filter((m) => m < md.month || lastDay);
+    const mine = md.expenses.filter((t) => t.date.startsWith(y));
+    const spent = sum(months.map((m) => totalIn(md, m))), income = sum(months.map((m) => md.income[m] || 0));
+    const categories = [...md.byCat.keys()].map((name) => ({ name, total: sum(months.map((m) => spentIn(md, name, m))) })).filter((c) => c.total >= 0.5).sort((a, b) => b.total - a.total);
+    // Against last year when all of it is loaded; otherwise the second half of the year against the first.
+    const prev = compareYear(md, y, 'last', 'cat');
+    let changed = null;
+    if (prev.ok) changed = { than: String(Number(y) - 1), rows: prev.rows };
+    else if (full.length >= 6) {
+      const half = Math.floor(full.length / 2), a = full.slice(0, half), b = full.slice(-half);
+      changed = { than: '', first: a, second: b, rows: [...md.byCat.keys()].map((name) => {
+        const was = mean(a.map((m) => spentIn(md, name, m))), now = mean(b.map((m) => spentIn(md, name, m)));
+        return { key: name, name, now, was, diff: now - was };
+      }) };
+    }
+    if (changed) changed.rows = changed.rows.filter((r) => Math.abs(r.diff) >= 10).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+    const vendors = new Map();
+    for (const t of mine) {
+      const { key, name } = md.vendor(t.desc);
+      if (!vendors.has(key)) vendors.set(key, { key, name, total: 0, count: 0 });
+      const v = vendors.get(key);
+      v.total -= t.amount; if (t.amount < 0) v.count++;
+    }
+    const byMonth = full.map((m) => ({ month: m, spent: totalIn(md, m) })).sort((a, b) => a.spent - b.spent);
+    const hist = (md.data.netHistory || []).filter((p) => p.month.startsWith(y) || p.month === `${Number(y) - 1}-12`);
+    const budgeted = full.filter((m) => totalBudget(md, m) > 0);
+    return { year: y, months, full: full.length, done: y < md.month.slice(0, 4) || (md.month === `${y}-12` && lastDay), spent, income, saved: income - spent, categories, changed,
+      before: prev.ok ? prev.was : null,
+      vendors: [...vendors.values()].filter((v) => v.total > 0.5).sort((a, b) => b.total - a.total),
+      often: [...vendors.values()].sort((a, b) => b.count - a.count)[0] || null,
+      biggest: mine.filter((t) => t.amount < 0).sort((a, b) => a.amount - b.amount).slice(0, 5),
+      low: byMonth[0] || null, high: byMonth[byMonth.length - 1] || null,
+      under: budgeted.filter((m) => totalIn(md, m) < totalBudget(md, m) + 10).length, budgeted: budgeted.length,
+      savings: (md.data.savings || []).map((g) => ({ name: g.name, put: sum(months.map((m) => savedIn(md.data, g.digits, m))), target: g.target * months.length })),
+      worth: hist.length > 1 ? { from: hist[0], to: hist[hist.length - 1] } : null };
+  }
+
+  // ---- Trips. A trip is a name and its dates. Everything spent on those days counts, whatever its
+  // category, except regular bills. Single transactions can be added (flights booked earlier) or
+  // left out. Categories and budgets never change.
+  const TRAVEL = /travel|vacation|\btrips?\b|airfare|airline|flight|hotel|lodging/i;
+  // A split transaction keeps the original ID inside "split:<ID>[n]".
+  const baseId = (id) => String(id || '').replace(/^split:(.+)\[\d+\]$/, '$1');
+  const shiftDays = (key, n) => new Date(Date.parse(key + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  function trip(md, tr, all = []) {
+    const added = new Set(tr.added), out = new Set(tr.out);
+    const choice = (t) => {
+      if (!t.id) return '';
+      if (out.has(t.id)) return 'out';
+      if (added.has(t.id)) return 'in';
+      const b = baseId(t.id);
+      return b === t.id ? '' : out.has(b) ? 'out' : added.has(b) ? 'in' : '';
+    };
+    const other = new Set(all.filter((x) => x !== tr).flatMap((x) => x.added));
+    const inOther = (t) => other.has(t.id) || other.has(baseId(t.id)) || all.some((x) => x !== tr && t.date >= x.start && t.date <= x.end);
+    const bill = new Set(md.bills.filter(isRegular).map((b) => b.key));
+    const before = shiftDays(tr.start, -240), after = shiftDays(tr.end, 4);
+    const isTravel = (t) => { const c = md.cats.get(t.category); return !!c && (md.aside.has(c.name) || TRAVEL.test(c.name) || TRAVEL.test(c.group)); };
+    const items = [], left = [], maybe = [];
+    for (const t of md.data.txns) {
+      if (t.date > md.today) continue;
+      const pick = choice(t);
+      const spending = md.kind(t.category) === 'expense' || (!t.category && t.amount < 0);
+      const during = t.date >= tr.start && t.date <= tr.end;
+      if (pick === 'in') { items.push(t); continue; }
+      if (!spending) continue;
+      if (pick === 'out') { if (during) left.push({ t, why: 'Left out' }); continue; }
+      if (during) {
+        if (bill.has(merchantKey(t.desc)) && !isTravel(t)) left.push({ t, why: 'Regular bill' }); else items.push(t);
+      } else if (!t.id || inOther(t)) continue;
+      else if (t.date > tr.end && t.date <= after && !bill.has(merchantKey(t.desc))) maybe.push({ t, why: 'after' });
+      else if (t.date >= before && t.date < tr.start && isTravel(t)) maybe.push({ t, why: 'before' });
+    }
+    const total = -sum(items.map((t) => t.amount));
+    const by = new Map();
+    let fromSavings = 0;
+    for (const t of items) {
+      by.set(t.category, (by.get(t.category) || 0) - t.amount);
+      if (md.aside.has(t.category)) fromSavings -= t.amount;
+    }
+    const newest = (a, b) => b.date.localeCompare(a.date) || a.row - b.row;
+    const days = daysBetween(tr.start, tr.end) + 1;
+    return { items: items.sort(newest), left: left.sort((a, b) => newest(a.t, b.t)), maybe: maybe.sort((a, b) => newest(a.t, b.t)), total, days, perDay: total / days, fromSavings,
+      categories: [...by].map(([name, v]) => ({ name, total: v })).filter((c) => Math.abs(c.total) >= 0.005).sort((a, b) => b.total - a.total) };
   }
 
   // The months of a year that are loaded, up to this month.
@@ -403,7 +579,7 @@ window.Insights = (() => {
       const r = row(v.key, v.name);
       if (now) r.now -= t.amount; else r.was -= t.amount / share;
     }
-    for (const m of budgetMonths) for (const c of expenseCats(md)) { const b = budgetOf(md, c.name, m); if (b) row(c.name, c.name).was += b; }
+    for (const m of budgetMonths) for (const c of expenseCats(md)) { const b = budgetMonths.length === 1 ? availableIn(md, c.name, m) : budgetOf(md, c.name, m); if (b) row(c.name, c.name).was += b; }
     const list = [...rows.values()].map((r) => ({ ...r, diff: r.now - r.was })).filter((r) => Math.abs(r.now) >= 0.5 || Math.abs(r.was) >= 0.5)
       .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
     return { rows: list, now: sum(list.map((r) => r.now)), was: sum(list.map((r) => r.was)) };
@@ -424,6 +600,7 @@ window.Insights = (() => {
     const points = months.map((m) => ({
       month: m, spent: spent[m] || 0,
       budget: part ? 0 : target.cat ? budgetOf(md, target.cat, m) : totalBudget(md, m),
+      extra: part || !target.cat ? 0 : availableIn(md, target.cat, m) - budgetOf(md, target.cat, m),   // carried in from earlier months
     }));
     // The month in progress isn't a full month, so it stays out of the averages until its last day.
     const full = points.filter((p) => p.month < md.month || Number(md.today.slice(8, 10)) === daysInMonth(md.month));
@@ -446,7 +623,7 @@ window.Insights = (() => {
     return {
       points, txns, name: md.vendorNames.get(target.merchant) || '', count: txns.filter((t) => t.amount < 0).length, total: -sum(txns.map((t) => t.amount)), full: full.length, average: mean(values),
       high: full.slice().sort((a, b) => b.spent - a.spent)[0] || null,
-      over: full.filter((p) => p.budget && p.spent >= p.budget + 10).length, budgeted: full.filter((p) => p.budget).length,
+      over: full.filter((p) => p.budget && p.spent >= p.budget + p.extra + 10).length, budgeted: full.filter((p) => p.budget).length,
       categories,
       merchants: [...merchants.values()].filter((r) => r.total > 0.5).sort((a, b) => b.total - a.total),
     };
@@ -606,5 +783,5 @@ window.Insights = (() => {
     return { year: y, ok: true, start, end: points[points.length - 1].v, budget, work, growth, points };
   }
 
-  return { START, parseTargets, parsePlans, fundOf, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  return { START, parseCarry, carries, carriedIn, billList, review, trip, parseTargets, parsePlans, fundOf, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();

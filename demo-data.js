@@ -95,7 +95,30 @@
 
   const demoGoals = [{ row: 2, name: 'Emergency fund', target: 25000, date: (() => { const d = new Date(); d.setMonth(d.getMonth() + 10); return key(d).slice(0, 7); })(), number: accounts[1].number }];
 
+  const demoDay = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return key(d); };
+  const demoTrips = [{ row: 2, name: 'Beach week', start: demoDay(46), end: demoDay(40), added: [], out: [] }];
+  let demoCarry = ['home improvement'];
+
   window.DEMO_SOURCE = {
+    async saveTrip(t) {
+      await new Promise((r) => setTimeout(r, 300));
+      const i = demoTrips.findIndex((x) => x.row === t.row);
+      if (t.deleted) { if (i >= 0) demoTrips.splice(i, 1); return; }
+      if (i >= 0) Object.assign(demoTrips[i], { name: t.name, start: t.start, end: t.end });
+      else demoTrips.push({ row: Math.max(1, ...demoTrips.map((x) => x.row)) + 1, name: t.name, start: t.start, end: t.end, added: [], out: [] });
+    },
+    async setTripItem(t, id, counted) {
+      await new Promise((r) => setTimeout(r, 200));
+      const added = t.added.filter((x) => x !== id), out = t.out.filter((x) => x !== id);
+      (counted ? added : out).push(id);
+      return { added, out };
+    },
+    async saveCarry(name, on) {
+      await new Promise((r) => setTimeout(r, 300));
+      const n = name.trim().toLowerCase();
+      demoCarry = demoCarry.filter((x) => x !== n).concat(on ? [n] : []);
+      return demoCarry;
+    },
     async updateManualBalance(a, value) {
       await new Promise((r) => setTimeout(r, 400));
       const acct = accounts.find((x) => x.id === a.id);
@@ -142,7 +165,7 @@
       const serial = (hoursAgo) => (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours()) - hoursAgo * 3600000) / 86400000 + 25569;
       return {
         hasNote: true, hasReviewed: true, hasAsk: true,
-        goals: demoGoals, balAgo: { a2: { d: (() => { const d = new Date(); d.setDate(d.getDate() - 95); return key(d); })(), v: 16800 } },
+        goals: demoGoals, trips: demoTrips, carry: demoCarry, balAgo: { a2: { d: (() => { const d = new Date(); d.setDate(d.getDate() - 95); return key(d); })(), v: 16800 } },
         savings: [{ name: 'Travel', digits: accounts[1].number.slice(-4), target: 300 }],
         growth: { rate: 7, invest: [{ who: accounts[4].number.slice(-4), monthly: 1200, rate: 7, work: true }, { who: accounts[5].number.slice(-4), monthly: 400, rate: 7, work: false }],
           loans: [{ who: accounts[7].number.slice(-4), monthly: 2450, rate: 5.5, work: false }] },

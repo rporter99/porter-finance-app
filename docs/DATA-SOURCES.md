@@ -12,15 +12,16 @@ Everything the app shows comes from one Google Sheet maintained by Tiller, plus 
 | **Balance History** | Dated balances per account | Used for the net-worth change this month, savings-goal pace (balance ~90 days ago) and the Net worth screen on Insights (month-end balances from January 2026). |
 | **Alerts** | Written by the automation: When, Type, Title, Message, Key | Shown under "Recent alerts" on the To do tab for 7 days (8 for an account that stopped sending transactions); repeats collapse to the newest; resolved bill/quiet alerts are hidden. "Stopped updating" and sheet-filling alerts are left to the live status; an account that stopped sending transactions is listed first and counted on the tab. |
 | **Suggested Rules** | AutoCat suggestions from the automation | Approve adds a row to AutoCat and categorizes matching uncategorized transactions. |
-| **Automation Settings** | Setting / Value pairs | Thresholds for the automation, the ignore list for connection alerts, the monthly summary's recipients, accounts and targets, investment growth, contributions and loan payments for Insights, and optional header photo links. The app reads rows 2 to 80. |
+| **Automation Settings** | Setting / Value pairs | Thresholds for the automation, the ignore list for connection alerts, the monthly summary's recipients, accounts and targets, investment growth, contributions and loan payments for Insights, and optional header photo links. "Carry-over categories" is also written by the app. The app reads rows 2 to 120. |
 | **Goals** | Goal, Target, Target Date (YYYY-MM), Account #, Account | Created by the app on first save. |
+| **Trips** | Trip, First Day, Last Day, Added (Transaction IDs), Left Out (Transaction IDs) | Created by the app on the first saved trip. A deleted trip leaves an empty row. |
 | **AutoCat** | Tiller's own rules | Read only for its headings when approving a suggestion. |
 
 ## Columns the app adds
 
 - **Note** and **Reviewed** on Transactions (added by hand originally).
 - **Ask** on Transactions: added automatically at the far right if missing. "Yes" puts a transaction in the review queue for the other person.
-- A **Goals** tab, created on the first saved goal.
+- A **Goals** tab, created on the first saved goal, and a **Trips** tab, created on the first saved trip.
 
 Tiller ignores extra columns and tabs.
 
@@ -36,8 +37,8 @@ Tiller ignores extra columns and tabs.
 | Savings goals | Goals tab | Name verified before overwriting a row. |
 | Manual account values | Balance History, new row at the top | Copied from the account's latest row with a fresh Balance ID and today's date/time, the way Tiller's Manual Accounts tool writes it. |
 | AutoCat rule | AutoCat tab, appended row | Only Category and Description Contains are filled. |
-
-The Insights tab writes nothing.
+| Trips | Trips tab, one row per trip | The row is checked against the trip's name before it is changed. Only the trip's dates and lists of transaction IDs are saved; transactions aren't touched. |
+| Carry over on/off | Automation Settings, the "Carry-over categories" value | The setting is read again right before the write, so only the one category is added or removed. The row is added if missing. |
 
 ## What the automation writes (Apps Script)
 
