@@ -39,7 +39,7 @@ Settings live on the **Automation Settings** tab (column B). Each row's column C
 
 ## Every January
 
-The budget columns for the new year were added on December 28 as a copy of the old year. Change any amounts on Categories, check that all 12 months are there (the Year screen on Insights needs them to compare with the budget), then set the year on the Yearly Budget tab and the year and month on the Monthly Budget tab.
+The budget columns for the new year were added on December 28 as a copy of the old year. Change any amounts in the app (Budget > Edit budget, then the › arrow to the new year) or on Categories, check that all 12 months are there (the Year screen on Insights needs them to compare with the budget), then set the year on the Yearly Budget tab and the year and month on the Monthly Budget tab.
 
 ## Automation Settings reference
 
@@ -58,7 +58,10 @@ The budget columns for the new year were added on December 28 as a copy of the o
 | Monthly summary day | Day of the month last month's summary goes out (default 3, so late charges have posted) |
 | Monthly summary: overspent minimum ($) | Categories over budget by at least this much are listed; the rest are one total line |
 | Monthly summary: savings accounts / travel account | Last digits of those accounts |
-| Monthly summary: savings targets | `Name = last digits = monthly amount`, separated by semicolons |
+| Monthly summary: savings targets | `Name = last digits = monthly amount`, separated by semicolons. The app shows these under Savings on Budget, and a category or group with the same name (such as Travel) counts as paid from savings instead of the monthly budget |
+| Investment growth rate (%) | Yearly growth for investment accounts without their own rate (7 if missing) |
+| Investment contributions | `Last digits or account name = monthly amount = yearly growth %`, separated by semicolons. Add `= work` when the money goes in through work and not from the household budget |
+| Loan payments | `Last digits or account name = monthly payment = yearly interest rate %`, separated by semicolons. Principal and interest only, no escrow |
 | Monthly summary: card allowances | `Name = allowance category = last digits of that person's cards`, people separated by semicolons |
 | Create next year's budget | Yes/No. On December 28, adds next year's 12 budget columns |
 | Backups to keep / Quiet hours / Also email alerts | Housekeeping |
@@ -101,6 +104,12 @@ The budget columns for the new year were added on December 28 as a copy of the o
 **The Insights forecast looks off.** Categorize the month's transactions first; uncategorized ones aren't counted (the total left out is shown at the bottom of Forecast). In the first days of a month the forecast leans on your usual month, so it settles as the month goes on.
 
 **Last year is missing on Compare, Trends or Net worth.** Insights starts at January 2026, so a year before appears from January 2027.
+
+**A projection on Net worth or Year looks off.** Check the investment and loan rows on Automation Settings (`setup` doesn't add them), then the account's balance. Manual accounts only change when someone updates them.
+
+**The app's budget total differs from the monthly email.** The email counts categories paid from savings, such as Travel, as normal budget lines; the app doesn't.
+
+**Saving a budget says it changed in the sheet.** Someone edited it since the app loaded. Refresh and try again.
 
 ## Cleaning the public repo
 

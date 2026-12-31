@@ -34,8 +34,8 @@ For screenshots without a visible browser, headless Chrome works: `--headless=ne
 
 - **Syntax**: `app.js`, `insights.js`, `demo-data.js` and `Automation.gs` must parse. On the Mac without Node, this works: `osascript -l JavaScript -e "new Function($.NSString.stringWithContentsOfFileEncodingError('app.js',4,null).js)"`.
 - **Automation logic**: the pure functions at the bottom of `Automation.gs` (duplicates, re-imports, near-duplicates, bills, pacing, connections, quiet accounts, rules, reworded refunds, the monthly summary's numbers and layout) are exercised by a small JXA test script that loads that section and asserts expected results. Keep the "Pure logic below" marker in place; the tests depend on it.
-- **Insights math**: `insights.js` runs in Node (`global.window = {}; require('./insights.js')`), so check changes with made-up transactions and a fixed date: mid-month, the last day of a month, January 1, no data, and a bill paid early.
-- **Demo walk-through**: every screen, all five Insights screens, open and close each panel, one category change, one split, one goal save, one manual value, the review queue to the end.
+- **Insights math**: `insights.js` runs in Node (`global.window = {}; require('./insights.js')`), so check changes with made-up transactions and a fixed date: mid-month, the last day of a month, January 1, no data, and a bill paid early, a reissued card, and the projections against a formula.
+- **Demo walk-through**: every screen, all five Insights screens, open and close each panel, one category change, one split, one goal save, one budget save, one manual value, the review queue to the end.
 - Bump `CACHE` in `sw.js`, and add any new file to its `SHELL` list.
 
 ## Conventions that matter

@@ -12,7 +12,7 @@ Everything the app shows comes from one Google Sheet maintained by Tiller, plus 
 | **Balance History** | Dated balances per account | Used for the net-worth change this month, savings-goal pace (balance ~90 days ago) and the Net worth screen on Insights (month-end balances from January 2026). |
 | **Alerts** | Written by the automation: When, Type, Title, Message, Key | Shown under "Recent alerts" on the To do tab for 7 days; repeats collapse to the newest; resolved bill/quiet alerts are hidden. "Stopped updating" and sheet-filling alerts are left to the live status; an account that stopped sending transactions is listed first and counted on the tab. |
 | **Suggested Rules** | AutoCat suggestions from the automation | Approve adds a row to AutoCat and categorizes matching uncategorized transactions. |
-| **Automation Settings** | Setting / Value pairs | Thresholds for the automation, the ignore list for connection alerts, the monthly summary's recipients, accounts and targets, and optional header photo links. |
+| **Automation Settings** | Setting / Value pairs | Thresholds for the automation, the ignore list for connection alerts, the monthly summary's recipients, accounts and targets, investment growth, contributions and loan payments for Insights, and optional header photo links. The app reads rows 2 to 80. |
 | **Goals** | Goal, Target, Target Date (YYYY-MM), Account #, Account | Created by the app on first save. |
 | **AutoCat** | Tiller's own rules | Read only for its headings when approving a suggestion. |
 
@@ -32,6 +32,7 @@ Tiller ignores extra columns and tabs.
 | Fix category names / approve a rule | Transactions Category cells | `setFieldBatch` re-reads the ID and current value and only writes where both still match. |
 | Split a transaction | Transactions: original row edited, a copy inserted below | Matches Tiller's own format (`split:<ID>[1]`, `[2]`); insert, copy and the changed cells go in one request; both IDs verified after. |
 | Delete duplicates | Transactions rows | Re-reads the sheet, backs each row up to **Removed Duplicates**, re-checks IDs, snapshots the whole ID column, deletes bottom-up, then verifies the column equals the snapshot minus the deleted rows. Only exact copies (same ID and identical fields) are ever deleted automatically. |
+| Monthly budgets | One category's row on Categories | `saveBudget` finds the row by exact name (refuses if it's there twice), compares the changed months with what the app showed and refuses if the sheet differs. Later months that are formulas ("same as last month") are saved as the amounts they already show, so changing one month never changes another. One request, then the row is read back. |
 | Savings goals | Goals tab | Name verified before overwriting a row. |
 | Manual account values | Balance History, new row at the top | Copied from the account's latest row with a fresh Balance ID and today's date/time, the way Tiller's Manual Accounts tool writes it. |
 | AutoCat rule | AutoCat tab, appended row | Only Category and Description Contains are filled. |

@@ -140,7 +140,7 @@
   <div id="vendor-backdrop" class="sheet-backdrop" hidden></div>
   <div id="vendor-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="vendor-title" hidden>
     <div class="sheet-handle"></div>
-    <div class="sheet-head"><div id="vendor-title" class="sheet-title">Pick a vendor</div><button id="vendor-cancel" class="text-btn">Cancel</button></div>
+    <div class="sheet-head"><div id="vendor-title" class="sheet-title">Vendor</div><button id="vendor-cancel" class="text-btn">Cancel</button></div>
     <input id="vendor-search" type="search" placeholder="Find a vendor" aria-label="Find a vendor" autocomplete="off" autocorrect="off" spellcheck="false">
     <div id="vendor-list" class="cat-list"></div>
   </div>
@@ -157,6 +157,18 @@
     <p id="goal-error" class="error" hidden></p>
     <button id="goal-save" class="btn-primary">Save goal</button>
     <button id="goal-delete" class="text-btn danger-text" hidden>Delete goal</button>
+  </div>
+
+  <!-- Change a category's budget for the year -->
+  <div id="budget-backdrop" class="sheet-backdrop" hidden></div>
+  <div id="budget-sheet" class="sheet goal-sheet" role="dialog" aria-modal="true" aria-labelledby="budget-title" hidden>
+    <div class="sheet-handle"></div>
+    <div class="sheet-head"><div><div id="budget-title" class="sheet-title"></div><div id="budget-sub" class="muted small"></div></div><button id="budget-cancel" class="text-btn">Cancel</button></div>
+    <div class="budget-fill"><input id="budget-fill" type="text" inputmode="decimal" placeholder="Same amount" aria-label="Same amount for several months" autocomplete="off">
+      <select id="budget-from" aria-label="Which months"></select><button id="budget-fill-btn" class="btn-mini" type="button">Fill</button></div>
+    <div id="budget-months" class="budget-months"></div>
+    <p id="budget-error" class="error" hidden></p>
+    <button id="budget-save" class="btn-primary">Save</button>
   </div>
 
   <!-- Split a transaction -->

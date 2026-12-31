@@ -35,8 +35,8 @@ iPhone (home-screen web app)                 Google                      Google 
 3. **Sheet source** (`sheetSource`): `load()` reads everything in a few batched requests and returns a plain data object; the write methods (`setFields`, `setFieldBatch`, `splitTransaction`, `saveGoal`, `deleteDuplicates`, `approveRule`, `updateManualBalance`, …) each re-locate their target row by Transaction ID before writing. A `DEMO_SOURCE` in `demo-data.js` has the same shape for previews.
 4. **State**: one `state` object (current tab, filters, open panels, loaded data). `render()` redraws the current tab from state.
 5. **Loading**: `loadData()` with the write/load race protection (`trackWrites`, `writeSeq`, `reloadQueued`).
-6. **Screens**: `renderHome` (Accounts), `renderBudget` (+ `renderBudgetDetail`, `renderChartFull`), `renderInsights` (five screens: Forecast, Compare, Trends, Year, Net worth), `renderTx` (+ hero, controls, list), `renderConnections` (the To do tab, + bank detail). Each builds an HTML string and sets `innerHTML`.
-7. **Panels and flows**: transaction panel (category, note, Ask, Split), review queue, goal form, manual-value form, Face ID lock, pull-to-refresh.
+6. **Screens**: `renderHome` (Accounts), `renderBudget` (+ `renderBudgetYear` for editing, `renderBudgetDetail`, `renderChartFull`), `renderInsights` (five screens: Forecast, Trends, Year, Compare, Net worth), `renderTx` (+ hero, controls, list), `renderConnections` (the To do tab, + bank detail). Each builds an HTML string and sets `innerHTML`.
+7. **Panels and flows**: transaction panel (category, note, Ask, Split), review queue, goal form, budget form, manual-value form, Face ID lock, pull-to-refresh.
 8. **Events**: `bind()` attaches one delegated click handler per screen; `start()` runs the sign-in / sheet-link / lock sequence.
 
 ## Data flow for one edit
@@ -48,11 +48,14 @@ Tap a transaction → panel opens with its category list → choose a category �
 `insights.js` exposes `window.Insights`: pure functions that take the loaded data and return numbers. `app.js` draws them as inline SVG and caches the results until the data changes. The tab is read-only, and what-if changes are never saved.
 
 - **Forecast**: regular bills count at their usual amount. A bill is a merchant charging once or twice a month in at least 3 of the last 4 full months. Everyday spending blends this month's pace with a usual month (the median of the last 6 full months) and trusts the pace more as the month goes on. A purchase bigger than a usual month counts once. On the last day of the month the total is only what was spent, and bills that haven't posted are listed separately.
+- **Average month line**: the second line on the Forecast chart is the running total by day, averaged over the finished months of the year (`forecast().typical`). It is an average, not the year's total, so both lines share one scale.
 - **Safe to spend**: the month's budget, less what's spent and the bills still to come.
 - **Compare**: the current month is compared through the same day of the other month. Against the budget, it is set against the full month's budget. A year is compared with the year before through the same date, or with the budget of the months so far (this month counts with its full budget).
-- **Trends**: one month, a year, or the last 12 months, chosen with one picker (`trend(md, target, span)`). The total and the category, vendor and transaction lists cover the chosen period; the chart and averages cover the charted months. The category list always adds up to the total. The target is all spending, one category, or one vendor picked from a searchable list (`vendorList`).
-- **Year**: finished months as they were, this month's forecast, then an average month (last 12 full months) for the rest.
-- **Net worth**: the last balance in each month from Balance History, and live balances for the current month. An account added partway counts at its first balance before that.
+- **Trends**: one month, a year, or the last 12 months, chosen with one picker (`trend(md, target, span)`). The total and the category, vendor and transaction lists cover the chosen period; the chart and averages cover the charted months. The category list always adds up to the total. The target is all spending, one category, or one vendor picked from a searchable list (`vendorList`). An account can be added to any of them (`accountList`); a reissued card's old number counts toward the open account with the same name (`accountKeys`).
+- **Year**: finished months as they were, this month's forecast, then an average month (last 12 full months) for the rest. "If you stay on budget" (`yearEnd`) starts from today's savings and investments and adds budgeted income less budgeted spending, work plan contributions and growth, to the end of this year (next year in December).
+- **Net worth**: the last balance in each month from Balance History, and live balances for the current month. An account added partway counts at its first balance before that. **Investments** (`investments`) and **Debts** (`debts`) look 20 years ahead, in total and per account, with the contributions, growth, payments and rates on Automation Settings. A debt without a payment set stays at today's balance. These are arithmetic, not predictions.
+
+**Paid from savings**: a category whose name or group matches a savings target's name ("Monthly summary: savings targets") is money set aside, not monthly spending. It is left out of the budget total and Forecast and shown under Savings on Budget. Trends, Year and Compare still count what was really spent.
 
 Different spellings of one vendor are grouped on screen (`vendorName`, `vendorIndex`); the sheet's descriptions aren't changed.
 
@@ -64,7 +67,7 @@ Only visible Expense and Income categories count, and transactions with no categ
 - The public repo contains no sheet ID, account names, numbers, balances or email addresses. The sheet link is pasted once per phone and kept in `localStorage`.
 - Content Security Policy allows scripts only from the app itself, connections only to Google's Sheets and token endpoints, and images from the app or https (for optional header photos).
 - The app never stores passwords or bank credentials. Tiller holds the bank connections; the app only links out to the Tiller Console.
-- Writes are limited to specific cells (Category, Note, Reviewed, Ask), appended rows (Goals, Balance History, AutoCat, Removed Duplicates) and the guarded duplicate deletion described in `DATA-SOURCES.md`.
+- Writes are limited to specific cells (Category, Note, Reviewed, Ask, and one category's monthly budgets), appended rows (Goals, Balance History, AutoCat, Removed Duplicates) and the guarded duplicate deletion described in `DATA-SOURCES.md`.
 
 ## Hosting and versions
 

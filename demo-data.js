@@ -8,12 +8,12 @@
     ['Gas', 'Transportation', 'Expense', 250], ['Auto Insurance', 'Transportation', 'Expense', 140],
     ['Utilities', 'Home', 'Expense', 350], ['Mortgage', 'Home', 'Expense', 1850], ['Home Improvement', 'Home', 'Expense', 150],
     ['Shopping', 'Personal', 'Expense', 200], ['Subscriptions', 'Personal', 'Expense', 60], ['Health', 'Personal', 'Expense', 100],
-    ['Charity', 'Giving', 'Expense', 150],
-    ['Paycheck', 'Income', 'Income', 0], ['Credit Card Payment', 'Transfers', 'Transfer', 0], ['Transfer', 'Transfers', 'Transfer', 0],
+    ['Charity', 'Giving', 'Expense', 150], ['Vacation', 'Travel', 'Expense', 300],
+    ['Paycheck', 'Income', 'Income', 6400], ['Credit Card Payment', 'Transfers', 'Transfer', 0], ['Transfer', 'Transfers', 'Transfer', 0],
   ].map(([name, group, type, budget]) => {
-    // Same budget every month for the last 14 months, like Tiller's monthly columns.
+    // Same budget every month, from 13 months back to a year ahead, like Tiller's monthly columns.
     const budgets = {};
-    for (let back = 0; back < 14; back++) {
+    for (let back = -12; back < 14; back++) {
       const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - back);
       budgets[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`] = budget;
     }
@@ -65,6 +65,8 @@
     if (dom === 20) txns.push({ date: key(d), desc: 'GEICO', category: 'Auto Insurance', account: 'Joint Checking', amount: -138.0 });
     if (dom === 3) txns.push({ date: key(d), desc: 'Local Food Bank', category: 'Charity', account: 'Joint Checking', amount: -100 });
     if (dom === 17) txns.push({ date: key(d), desc: 'Family Dental', category: 'Health', account: 'Visa Signature', amount: -85 });
+    if (dom === 6) txns.push({ date: key(d), desc: 'Transfer to savings', category: 'Transfer', account: 'High-Yield Savings', amount: 300 });
+    if (dom === 18 && d.getMonth() % 4 === 0) txns.push({ date: key(d), desc: 'Alaska Airlines', category: 'Vacation', account: 'Visa Signature', amount: -640 });
     if (dom === 22) txns.push({ date: key(d), desc: 'Chase Card Payment', category: 'Credit Card Payment', account: 'Joint Checking', amount: -1420.0 });
   }
   const numberOf = (name) => (accounts.find((a) => a.name === name) || {}).number || '';
@@ -109,6 +111,10 @@
       Object.assign(t, { id: t.id.startsWith('split:') ? t.id : `split:${base}[1]`, amount: parts[0].amount, category: parts[0].category });
       txns.splice(i + 1, 0, copy);
     },
+    async saveBudget(name, was, now) {
+      await new Promise((r) => setTimeout(r, 400));
+      Object.assign(categories.find((c) => c.name === name).budgets, now);
+    },
     async setFieldBatch(field, items) {
       await new Promise((r) => setTimeout(r, 200));
       return items.length;
@@ -137,6 +143,9 @@
       return {
         hasNote: true, hasReviewed: true, hasAsk: true,
         goals: demoGoals, balAgo: { a2: { d: (() => { const d = new Date(); d.setDate(d.getDate() - 95); return key(d); })(), v: 16800 } },
+        savings: [{ name: 'Travel', digits: accounts[1].number.slice(-4), target: 300 }],
+        growth: { rate: 7, invest: [{ who: accounts[4].number.slice(-4), monthly: 1200, rate: 7, work: true }, { who: accounts[5].number.slice(-4), monthly: 400, rate: 7, work: false }],
+          loans: [{ who: accounts[7].number.slice(-4), monthly: 2450, rate: 5.5, work: false }] },
         accounts, categories, txns, netWorthStart: 396324,
         // Month-end net worth from January 2026, rising unevenly to today's balances.
         netHistory: (() => {
@@ -146,7 +155,7 @@
           return out.map(({ month, i }) => {
             const back = out.length - 1 - i;
             const assets = sum(false) - back * 2100 + (back ? Math.sin(i * 1.7) * 2600 : 0), debts = sum(true) + back * 640;
-            return { month, assets, debts, net: assets - debts };
+            return { month, assets, debts, net: assets - debts, by: Object.fromEntries(accounts.map((a) => [a.id, Math.abs(a.balance) + (a.liability ? back * 60 : -back * 90)])) };
           });
         })(),
         alerts: [
