@@ -1664,7 +1664,7 @@
   function insBillsHtml(f) {
     const { due, soon, paid } = f.bills;
     if (!due.length && !soon.length && !paid.length) return '';
-    const row = (b, status, cls) => `<button class="row" data-merchant="${esc(b.key)}"><div class="name"><div>${esc(b.name)}</div>
+    const row = (b, status, cls) => `<button class="row" data-merchant="${esc(insModel().vendor(b.name).key)}"><div class="name"><div>${esc(insModel().vendor(b.name).name)}</div>
       <div class="small ${cls}">${status}</div></div><div class="amt">${fmt0(b.amount)}</div></button>`;
     let html = '<div class="section-label"><span>Upcoming bills</span></div><div class="card">';
     html += due.map((b) => (b.late ? row(b, `Late · expected ${dayShort(b.date)}`, 'warn-t') : row(b, `Expected ${dayShort(b.date)}`, 'muted'))).join('');
@@ -1714,7 +1714,7 @@
   function insTrendsHtml(md) {
     const target = state.insTarget;
     const t = INS.trend(md, target);
-    const mName = target.merchant && t.txns.length ? t.txns.slice().sort((a, b) => b.date.localeCompare(a.date))[0].desc : '';
+    const mName = target.merchant && t.txns.length ? md.vendor(t.txns[0].desc).name : '';
     const name = target.merchant ? mName || 'Merchant' : target.cat ? target.cat.trim() : 'All spending';
     const hero = insHero(esc(name), t.full ? `${fmt0(t.average)} <span class="muted small" style="font-weight:400">a month</span>` : fmt0(t.points[t.points.length - 1].spent),
       t.budgeted ? `Over budget in ${t.over} of ${t.budgeted} full month${t.budgeted === 1 ? '' : 's'}` : t.full ? `Average of ${t.full} full month${t.full === 1 ? '' : 's'}` : 'So far this month');

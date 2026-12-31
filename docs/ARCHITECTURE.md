@@ -54,6 +54,8 @@ Tap a transaction → panel opens with its category list → choose a category �
 - **Year**: finished months as they were, this month's forecast, then an average month (last 12 full months) for the rest.
 - **Net worth**: the last balance in each month from Balance History, and live balances for the current month. An account added partway counts at its first balance before that.
 
+Different spellings of one vendor are grouped on screen (`vendorName`, `vendorIndex`); the sheet's descriptions aren't changed.
+
 Only visible Expense and Income categories count, and transactions with no category are left out. Nothing before January 2026 is used (`Insights.START`). A daily cash-balance forecast was left out on purpose because pending charges and card payment timing would make it wrong.
 
 ## Security model

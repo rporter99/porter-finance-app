@@ -23,6 +23,68 @@ window.Insights = (() => {
   const merchantKey = (desc) => String(desc).toLowerCase().replace(/[#*]/g, ' ')
     .split(/\s+/).filter((w) => w && !/\d/.test(w)).join(' ').replace(/[^a-z0-9&' ]/g, '').replace(/\s+/g, ' ').trim();
 
+  // One vendor, however the bank wrote it: "Sp Sunny Candles, Reno, NV" and "Sunny Candles"
+  // are both "Sunny Candles". Drops the payment service in front (Shopify's "Sp", Square's "Sq *",
+  // Toast's "Tst*"), then the city, phone number and store number after the name.
+  // Only for grouping on screen; bills and the automation keep merchantKey.
+  const SERVICE = /^\s*(?:(?:sp|sq|tst|py|pp|paypal|ctlp|ane|par|fsp|tcb)\s*\*+\s*|(?:sp|sq|tst)\s+)(?=\S)/i;
+  const STATES = 'AL AK AZ AR CA CO CT DC DE FL GA HI IA ID IL IN KS KY LA MA MD ME MI MN MO MS MT NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY'.split(' ');
+  // Payment services with many payees behind one name keep the whole description.
+  const MANY = /^(?:paypal|venmo|zelle|cash app|check|a|atm|debit|purchase|payment|transfer)$/i;
+  function vendorName(desc) {
+    const full = String(desc).trim(), rest = full.replace(SERVICE, '');
+    const text = rest === full ? full : rest[0].toUpperCase() + rest.slice(1);
+    const parts = text.split(',').map((p) => p.trim());
+    let head = parts[0];
+    if (/^a$/i.test(head) && /^\*/.test(parts[1] || '')) head = parts[1].replace(/^\*\s*/, '');   // "A, *somecharity"
+    if (MANY.test(head)) return text;
+    // Refunds read "Name City, ST, Credit", with no comma before the city.
+    if (parts.length === 3 && /^credit$/i.test(parts[2]) && STATES.includes(parts[1].toUpperCase())) head = head.replace(/\s+\S+$/, '') || head;
+    // "BIG STORE #0123 RENO NV": no commas, so the store or phone number ends the name.
+    const end = parts.length === 1 && / ([A-Za-z]{2})$/.exec(head);
+    if (parts.length === 1) head = head.replace(/^(\D{4,}?)\s*#\d.*$/, '$1');
+    if (end && STATES.includes(end[1].toUpperCase())) {
+      const cut = /^(\D{4,}?)\s+\S*\d/.exec(head);
+      if (cut) head = cut[1];
+    }
+    // Order, store and phone numbers at the end.
+    const name = head.replace(/\*/g, ' ').replace(/([a-z]{4})#/gi, '$1 #').split(/\s+/).filter((w, i) => i === 0 || !/\d|x-x|www\.|\.com\/|^amzn/i.test(w)).join(' ').replace(/[\s*#:-]+$/, '');
+    return name.replace(/[^A-Za-z0-9]/g, '').length >= 3 ? name : text;
+  }
+  function vendorKey(desc) {
+    const name = vendorName(desc).toLowerCase().replace(/^www[. ]/, '').replace(/[. ]com$/, '');
+    return name.replace(/[^a-z0-9&]/g, '') || merchantKey(desc) || String(desc);
+  }
+
+  // Joins the spellings that only make sense side by side. Some card charges cut the name at 11
+  // letters ("Sunny Candl"), and some refunds run the city onto it ("Sunny Candles Reno").
+  // Returns description -> { key, name }.
+  function vendorIndex(descs) {
+    const all = new Map(), cities = new Set(), cut = new Set(), names = new Map();
+    for (const d of descs) {
+      if (all.has(d)) continue;
+      const key = vendorKey(d), name = vendorName(d), parts = String(d).split(',').map((p) => p.trim());
+      all.set(d, key);
+      if (!names.has(key)) names.set(key, name);
+      if (name.length === 11 && /^x-x/i.test(parts[1] || '') && !/\.com$/i.test(name)) cut.add(key);
+      if (parts.length === 3 && STATES.includes(parts[2].toUpperCase()) && /^[a-z .'-]{4,}$/i.test(parts[1])) cities.add(parts[1].toLowerCase().replace(/[^a-z]/g, ''));
+    }
+    const keys = [...names.keys()].sort(), to = new Map();
+    keys.forEach((k, i) => {
+      if (k.length < 5) return;
+      const longer = [];
+      for (let j = i + 1; j < keys.length && keys[j].startsWith(k); j++) longer.push(keys[j]);
+      const rest = [];
+      for (const l of longer) { if (cities.has(l.slice(k.length))) { if (!to.has(l)) to.set(l, k); } else rest.push(l); }
+      // A cut-off name joins the full one only when there is a single candidate.
+      if (cut.has(k) && rest.length && !to.has(k) && rest.every((l) => l.startsWith(rest[0]))) to.set(k, rest[0]);
+    });
+    const end = (k) => { const seen = new Set(); while (to.has(k) && !seen.has(k)) { seen.add(k); k = to.get(k); } return k; };
+    const out = new Map();
+    all.forEach((k, d) => { const e = end(k); out.set(d, { key: e, name: names.get(e) }); });
+    return out;
+  }
+
   // Everything the screens share, worked out once per load.
   // Only visible Expense and Income categories count, the same as the Budget screen.
   function model(data, today) {
@@ -50,7 +112,9 @@ window.Insights = (() => {
       const row = byCat.get(t.category);
       row[m] = (row[m] || 0) - t.amount;
     }
-    return { data, today, month, months, done: months.slice(0, -1), cats, kind, expenses, income, byCat, bills: findBills(data.txns, today, kind, cats) };
+    const vendors = vendorIndex(expenses.map((t) => t.desc));
+    const vendor = (desc) => vendors.get(desc) || { key: vendorKey(desc), name: vendorName(desc) };
+    return { vendor, data, today, month, months, done: months.slice(0, -1), cats, kind, expenses, income, byCat, bills: findBills(data.txns, today, kind, cats) };
   }
 
   const spentIn = (md, name, m) => (md.byCat.get(name) || {})[m] || 0;
@@ -186,14 +250,13 @@ window.Insights = (() => {
     if (against === 'avg') base = md.months.filter((m) => m < month).slice(-6);
     base = base.filter((m) => md.months.includes(m));
     const rows = new Map();
-    const row = (key, name) => { if (!rows.has(key)) rows.set(key, { key, name, now: 0, was: 0, at: '' }); return rows.get(key); };
+    const row = (key, name) => { if (!rows.has(key)) rows.set(key, { key, name, now: 0, was: 0 }); return rows.get(key); };
     for (const t of md.expenses) {
       const m = t.date.slice(0, 7);
       const isNow = m === month;
       if (!isNow && !base.includes(m)) continue;
       if (Number(t.date.slice(8, 10)) > through) continue;
-      const r = by === 'merchant' ? row(merchantKey(t.desc) || t.desc, t.desc) : row(t.category, t.category);
-      if (by === 'merchant' && t.date > r.at) { r.at = t.date; r.name = t.desc; }
+      const r = by === 'merchant' ? row(md.vendor(t.desc).key, md.vendor(t.desc).name) : row(t.category, t.category);
       if (isNow) r.now -= t.amount; else r.was -= t.amount / base.length;
     }
     if (against === 'budget') for (const c of expenseCats(md)) { const b = budgetOf(md, c.name, month); if (b) row(c.name, c.name).was = b; }
@@ -206,7 +269,7 @@ window.Insights = (() => {
   // Up to 12 months for one category, one merchant, or all spending.
   function trend(md, target) {
     const months = md.months.slice(-12);
-    const mine = (t) => (target.merchant ? merchantKey(t.desc) === target.merchant : target.cat ? t.category === target.cat : true);
+    const mine = (t) => (target.merchant ? md.vendor(t.desc).key === target.merchant : target.cat ? t.category === target.cat : true);
     const txns = md.expenses.filter((t) => mine(t) && t.date.slice(0, 7) >= months[0]);
     const spent = {};
     for (const t of txns) spent[t.date.slice(0, 7)] = (spent[t.date.slice(0, 7)] || 0) - t.amount;
@@ -222,11 +285,10 @@ window.Insights = (() => {
     const merchants = new Map();
     if (!target.merchant) {
       for (const t of txns) {
-        const k = merchantKey(t.desc) || t.desc;
-        if (!merchants.has(k)) merchants.set(k, { key: k, name: t.desc, at: t.date, total: 0, count: 0 });
+        const { key: k, name } = md.vendor(t.desc);
+        if (!merchants.has(k)) merchants.set(k, { key: k, name, total: 0, count: 0 });
         const r = merchants.get(k);
-        if (t.date > r.at) { r.at = t.date; r.name = t.desc; }
-        r.total -= t.amount; r.count++;
+        r.total -= t.amount; if (t.amount < 0) r.count++;   // a refund isn't another visit
       }
     }
     return {
@@ -292,5 +354,5 @@ window.Insights = (() => {
     return out.filter((p) => p.month >= oldest.slice(0, 7)).map((p) => ({ ...p, net: p.assets - p.debts }));
   }
 
-  return { START, addMonths, daysInMonth, merchantKey, model, bills, forecast, compare, trend, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  return { START, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, model, bills, forecast, compare, trend, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();
