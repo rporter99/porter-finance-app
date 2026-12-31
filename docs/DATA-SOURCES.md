@@ -6,10 +6,10 @@ Everything the app shows comes from one Google Sheet maintained by Tiller, plus 
 
 | Tab | What it provides | Notes |
 |---|---|---|
-| **Transactions** | Every transaction. Date, Description, Amount, Category, Account, Account #, Transaction ID, Full Description, Date Added, plus custom columns Note, Reviewed, Ask | Only the last 13 months are loaded by default; "Load older" fetches the rest. The boundary row is remembered on the phone and re-checked weekly. |
+| **Transactions** | Every transaction. Date, Description, Amount, Category, Account, Account #, Transaction ID, Full Description, Date Added, plus custom columns Note, Reviewed, Ask | The last 13 months are loaded by default, or back to last January if that is further, so Insights can compare years (it never reaches past January 2026 for that); "Load older" fetches the rest. The boundary row is remembered on the phone and re-checked weekly. |
 | **Accounts** | Account name, number, institution, type, class, group, hide flag, last update, last balance | Tiller keeps two header blocks on this tab; the app uses the right-hand one (last occurrence of each heading). |
-| **Categories** | Category, Group, Type, Hide From Reports, and the monthly budget columns ("Jan 2026", …) | Category names are matched exactly, including trailing spaces, because Tiller does the same. |
-| **Balance History** | Dated balances per account | Used for the net-worth change this month and for savings-goal pace (balance ~90 days ago). |
+| **Categories** | Category, Group, Type, Hide From Reports, and the monthly budget columns ("Jan 2026", …). Insights compares a year with its budget only when every month has one | Category names are matched exactly, including trailing spaces, because Tiller does the same. |
+| **Balance History** | Dated balances per account | Used for the net-worth change this month, savings-goal pace (balance ~90 days ago) and the Net worth screen on Insights (month-end balances from January 2026). |
 | **Alerts** | Written by the automation: When, Type, Title, Message, Key | Shown under "Recent alerts" on the To do tab for 7 days; repeats collapse to the newest; resolved bill/quiet alerts are hidden. "Stopped updating" and sheet-filling alerts are left to the live status; an account that stopped sending transactions is listed first and counted on the tab. |
 | **Suggested Rules** | AutoCat suggestions from the automation | Approve adds a row to AutoCat and categorizes matching uncategorized transactions. |
 | **Automation Settings** | Setting / Value pairs | Thresholds for the automation, the ignore list for connection alerts, the monthly summary's recipients, accounts and targets, and optional header photo links. |
@@ -36,6 +36,8 @@ Tiller ignores extra columns and tabs.
 | Manual account values | Balance History, new row at the top | Copied from the account's latest row with a fresh Balance ID and today's date/time, the way Tiller's Manual Accounts tool writes it. |
 | AutoCat rule | AutoCat tab, appended row | Only Category and Description Contains are filled. |
 
+The Insights tab writes nothing.
+
 ## What the automation writes (Apps Script)
 
 - **Alerts** tab: one row per alert, with a Key used to avoid repeats.
@@ -56,7 +58,7 @@ All in the browser's local storage for the home-screen app (lost if the icon is 
 | `pf_login_hint` | Email of the Google account used, so silent sign-in never asks |
 | `pf_returning` | Whether a sign-in has succeeded before |
 | `pf_lock_cred` | Face ID passkey for the local lock |
-| `pf_cutoff_row` | Where the last 13 months end on Transactions (a row number) |
+| `pf_cutoff_row` | Where the loaded history ends on Transactions (a row number) |
 | `pf_dismissed_alerts` | Alerts swiped away on the To do tab |
 | `pf_token` (session only) | The current access token, about an hour |
 

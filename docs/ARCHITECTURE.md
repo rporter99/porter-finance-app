@@ -8,7 +8,7 @@ Porter Finances is a personal-finance web app for two people, installed on their
 iPhone (home-screen web app)                 Google                      Google Sheet
 ┌───────────────────────────┐   OAuth    ┌──────────────┐           ┌──────────────────────┐
 │ index.html / styles.css   │──────────▶ │ accounts.    │           │ Transactions         │
-│ app.js (all logic)        │ ◀───token─ │ google.com   │           │ Accounts             │
+│ app.js, insights.js       │ ◀───token─ │ google.com   │           │ Accounts             │
 │ sw.js (offline shell)     │            └──────────────┘           │ Categories           │
 │ config.js (client ID)     │   Sheets API (read/write, HTTPS)      │ Balance History      │
 │                           │──────────────────────────────────────▶│ Alerts, Goals, …     │
@@ -20,7 +20,7 @@ iPhone (home-screen web app)                 Google                      Google 
                                                                     └──────────────────────┘
 ```
 
-- **Web app** (`index.html`, `styles.css`, `app.js`, `config.js`, `sw.js`, `manifest.webmanifest`, `icons/`, `images/`): plain HTML, CSS and JavaScript with no build step and no framework. Hosted as static files on GitHub Pages.
+- **Web app** (`index.html`, `styles.css`, `app.js`, `insights.js`, `config.js`, `sw.js`, `manifest.webmanifest`, `icons/`, `images/`): plain HTML, CSS and JavaScript with no build step and no framework. Hosted as static files on GitHub Pages.
 - **Google sign-in**: OAuth redirect flow in the browser. The access token lives in `sessionStorage` only and expires in about an hour; a silent re-sign-in (`prompt=none`) refreshes it. The account's email is kept on the phone as a `login_hint` so the silent sign-in never has to ask which Google account to use.
 - **Google Sheets API**: every read and write goes straight from the phone to `sheets.googleapis.com` with the user's token. Nothing is proxied or stored elsewhere.
 - **Apps Script automation** (`apps-script/Automation.gs`): pasted by hand into the sheet's script editor. Runs hourly and daily to remove duplicates, watch bank connections, bills, large charges, budgets and so on. Also emails a monthly summary and adds next year's budget columns each December. Sends alerts through Pushover (or email) and logs them to an "Alerts" tab that the app displays.
@@ -28,20 +28,33 @@ iPhone (home-screen web app)                 Google                      Google 
 
 ## How the app is organised
 
-`app.js` is one file in a single closure. Reading top to bottom:
+`app.js` is one file in a single closure; the only logic outside it is `insights.js`, the math behind the Insights tab. Reading top to bottom:
 
 1. **Config and helpers**: constants, date/number formatting (`toDateKey`, `fmt`, `fmt0`), `esc()` for HTML escaping (every string from the sheet passes through it).
 2. **Auth**: `getToken`, `startSignIn`, `handleRedirect`, `rememberAccount`.
 3. **Sheet source** (`sheetSource`): `load()` reads everything in a few batched requests and returns a plain data object; the write methods (`setFields`, `setFieldBatch`, `splitTransaction`, `saveGoal`, `deleteDuplicates`, `approveRule`, `updateManualBalance`, …) each re-locate their target row by Transaction ID before writing. A `DEMO_SOURCE` in `demo-data.js` has the same shape for previews.
 4. **State**: one `state` object (current tab, filters, open panels, loaded data). `render()` redraws the current tab from state.
 5. **Loading**: `loadData()` with the write/load race protection (`trackWrites`, `writeSeq`, `reloadQueued`).
-6. **Screens**: `renderHome` (Accounts), `renderBudget` (+ `renderBudgetDetail`, `renderChartFull`), `renderTx` (+ hero, controls, list), `renderConnections` (the To do tab, + bank detail). Each builds an HTML string and sets `innerHTML`.
+6. **Screens**: `renderHome` (Accounts), `renderBudget` (+ `renderBudgetDetail`, `renderChartFull`), `renderInsights` (five screens: Forecast, Compare, Trends, Year, Net worth), `renderTx` (+ hero, controls, list), `renderConnections` (the To do tab, + bank detail). Each builds an HTML string and sets `innerHTML`.
 7. **Panels and flows**: transaction panel (category, note, Ask, Split), review queue, goal form, manual-value form, Face ID lock, pull-to-refresh.
 8. **Events**: `bind()` attaches one delegated click handler per screen; `start()` runs the sign-in / sheet-link / lock sequence.
 
 ## Data flow for one edit
 
 Tap a transaction → panel opens with its category list → choose a category → `savePanel` updates the in-memory transaction and re-renders immediately → `source.setFields` locates the row by Transaction ID (the sheet gains rows as Tiller fills it), writes the cell(s) with one `values:batchUpdate` → on failure the local change is rolled back and a toast explains. Loads that overlap a write are discarded and re-run after it, so a stale read never undoes a fresh edit.
+
+## How Insights works
+
+`insights.js` exposes `window.Insights`: pure functions that take the loaded data and return numbers. `app.js` draws them as inline SVG and caches the results until the data changes. The tab is read-only, and what-if changes are never saved.
+
+- **Forecast**: regular bills count at their usual amount. A bill is a merchant charging once or twice a month in at least 3 of the last 4 full months. Everyday spending blends this month's pace with a usual month (the median of the last 6 full months) and trusts the pace more as the month goes on. A purchase bigger than a usual month counts once.
+- **Safe to spend**: the month's budget, less what's spent and the bills still to come.
+- **Compare**: the current month is compared through the same day of the other month. Against the budget, it is set against the full month's budget.
+- **Trends**: up to 12 months. "Budget that fits" is an amount that would have covered about three out of four full months.
+- **Year**: finished months as they were, this month's forecast, then an average month (last 12 full months) for the rest.
+- **Net worth**: the last balance in each month from Balance History, and live balances for the current month. An account added partway counts at its first balance before that.
+
+Only visible Expense and Income categories count, and transactions with no category are left out. Nothing before January 2026 is used (`Insights.START`). A daily cash-balance forecast was left out on purpose because pending charges and card payment timing would make it wrong.
 
 ## Security model
 

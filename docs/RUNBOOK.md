@@ -39,7 +39,7 @@ Settings live on the **Automation Settings** tab (column B). Each row's column C
 
 ## Every January
 
-The budget columns for the new year were added on December 28 as a copy of the old year. Change any amounts on Categories, then set the year on the Yearly Budget tab and the year and month on the Monthly Budget tab.
+The budget columns for the new year were added on December 28 as a copy of the old year. Change any amounts on Categories, check that all 12 months are there (the Year screen on Insights needs them to compare with the budget), then set the year on the Yearly Budget tab and the year and month on the Monthly Budget tab.
 
 ## Automation Settings reference
 
@@ -63,7 +63,8 @@ The budget columns for the new year were added on December 28 as a copy of the o
 | Create next year's budget | Yes/No. On December 28, adds next year's 12 budget columns |
 | Backups to keep / Quiet hours / Also email alerts | Housekeeping |
 | Photo: Accounts / Budget / Transactions / Connections | Optional direct https image links for the header photos ("Connections" is the To do tab) |
-| Fixed bill categories | Optional, comma-separated category names. These are left out of the Budget "Everyday" chart and get Paid / Not paid yet instead of a pace check. Blank = the app guesses (mortgage, rent, insurance, utilities, phone, internet, subscriptions, loans, giving, tax…) |
+| Photo: Insights | Optional, same idea. `setup` doesn't add this row, so type it in yourself. Blank or missing = the built-in Accounts photo |
+| Fixed bill categories | Optional, comma-separated category names. These are left out of the Budget "Everyday" chart and get Paid / Not paid yet instead of a pace check. The Insights forecast also treats them as bills, not everyday spending. Blank = the app guesses (mortgage, rent, insurance, utilities, phone, internet, subscriptions, loans, giving, tax…) |
 
 ## Things that have gone wrong, and the fix
 
@@ -92,6 +93,12 @@ The budget columns for the new year were added on December 28 as a copy of the o
 **The app shows "You're offline" or "Google Sheets is busy".** Pull down to retry. Busy means Google's per-minute quota; it clears within a minute.
 
 **Need to start a phone over.** Delete the Home Screen icon and follow "Set up a phone".
+
+**A bill is missing from Upcoming bills on Insights.** It shows once the merchant has charged once or twice a month in at least 3 of the last 4 full months, in an Expense category. Quarterly and yearly bills are not listed.
+
+**The Insights forecast looks off.** Categorize the month's transactions first; uncategorized ones aren't counted (the total left out is shown at the bottom of Forecast). In the first days of a month the forecast leans on your usual month, so it settles as the month goes on.
+
+**"Last year" is missing on Compare.** It appears only when the same month a year earlier is loaded, which starts in January 2027.
 
 ## Cleaning the public repo
 
