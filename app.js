@@ -298,6 +298,8 @@
   const GOAL_HEADERS = ['Goal', 'Target', 'Target Date', 'Account #', 'Account'];
   const TRIPS_TAB = 'Trips';
   const TRIP_HEADERS = ['Trip', 'First Day', 'Last Day', 'Added (Transaction IDs)', 'Left Out (Transaction IDs)'];
+  // Kept by the app next to each trip, so old trips can still be read once their transactions aren't loaded.
+  const TRIP_SAVED = ['Total', 'Days', 'Per Day', 'Paid From Savings', 'Transactions', 'By Category', 'Transaction List', 'Saved On'];
   const CARRY_SETTING = 'Carry-over categories';
   const CARRY_NOTE = 'Categories whose unused budget rolls into the next month, separated by semicolons. Turned on and off in the app (Budget, tap a category).';
   const splitList = (v) => String(v ?? '').split(';').map((x) => x.trim()).filter(Boolean);
@@ -438,7 +440,7 @@
         has(RULES_TAB) ? `'${RULES_TAB}'!A2:E` : null,
         has(SETTINGS_TAB) ? `'${SETTINGS_TAB}'!A2:B120` : null,
         has(GOALS_TAB) ? `'${GOALS_TAB}'!A2:E` : null,
-        has(TRIPS_TAB) ? `'${TRIPS_TAB}'!A2:E` : null,
+        has(TRIPS_TAB) ? `'${TRIPS_TAB}'!A1:M` : null,
       ];
       const all = await batchGet([...txRanges, ...catRanges, acRange, ...bhRanges, ...extraRanges.filter(Boolean)]);
       let x = all.length - extraRanges.filter(Boolean).length;
@@ -565,7 +567,8 @@
       })).filter((g) => g.name && g.target);
 
       // Trips: a name, its dates, and single transactions added or left out by hand.
-      const trips = tripRows.map((r, i) => ({ row: i + 2, name: String(r[0] ?? '').trim(), start: toDateKey(r[1]), end: toDateKey(r[2]), added: splitList(r[3]), out: splitList(r[4]) }))
+      const savedCols = String((tripRows[0] || [])[5] ?? '') === TRIP_SAVED[0];
+      const trips = tripRows.slice(1).map((r, i) => ({ row: i + 2, saved: savedCols ? r.slice(5, 13) : [], name: String(r[0] ?? '').trim(), start: toDateKey(r[1]), end: toDateKey(r[2]), added: splitList(r[3]), out: splitList(r[4]) }))
         .filter((t) => t.name && t.start && t.end && t.start <= t.end);
 
       // Alerts written by the sheet's automation script (newest first).
@@ -825,13 +828,33 @@
       }
       if (trip.row) {
         await this.tripRow(trip.row, trip.original);
-        const [range, values] = trip.deleted ? [`A${trip.row}:E${trip.row}`, ['', '', '', '', '']] : [`A${trip.row}:C${trip.row}`, [trip.name, trip.start, trip.end]];
+        const mine = trip.deleted && String((await batchGet([`${TRIPS_TAB}!F1`]))[0][0]?.[0] ?? '') === TRIP_SAVED[0];   // clear its saved totals too
+        const [range, values] = trip.deleted ? [`A${trip.row}:${mine ? 'M' : 'E'}${trip.row}`, Array(mine ? 13 : 5).fill('')] : [`A${trip.row}:C${trip.row}`, [trip.name, trip.start, trip.end]];
         await api(`/values/${encodeURIComponent(`${TRIPS_TAB}!${range}`)}?valueInputOption=RAW`, { method: 'PUT', body: JSON.stringify({ values: [values] }) });
       } else {
         await api(`/values/${encodeURIComponent(`${TRIPS_TAB}!A1`)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
           method: 'POST', body: JSON.stringify({ values: [[trip.name, trip.start, trip.end, '', '']] }),
         });
       }
+    },
+    // Writes each trip's totals and charges to F:M of its own row. A row that no longer holds the
+    // trip the totals were worked out for is skipped. Stops if something else is in those columns.
+    async saveTripTotals(list) {
+      if (!(TRIPS_TAB in this.sheetIds)) return [];
+      const [rows] = await batchGet([`${TRIPS_TAB}!A1:M`]);
+      const head = TRIP_SAVED.map((h, i) => String((rows[0] || [])[5 + i] ?? '').trim());
+      const ours = head.every((h, i) => h === TRIP_SAVED[i]);
+      if (!ours && (head.some(Boolean) || rows.slice(1).some((r) => r.slice(5, 13).some((v) => v !== '' && v != null)))) return [];
+      const done = list.filter(({ trip: t }) => {
+        const r = rows[t.row - 1] || [];
+        return String(r[0] ?? '').trim() === t.name && toDateKey(r[1]) === t.start && toDateKey(r[2]) === t.end
+          && splitList(r[3]).join() === t.added.join() && splitList(r[4]).join() === t.out.join();
+      });
+      if (!done.length) return [];
+      const data = done.map(({ trip: t, values }) => ({ range: `${TRIPS_TAB}!F${t.row}:M${t.row}`, values: [values] }));
+      if (!ours) data.unshift({ range: `${TRIPS_TAB}!F1:M1`, values: [TRIP_SAVED] });
+      await api('/values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'RAW', data }) });
+      return done;
     },
     // The trip's row as it is now; refuses if another phone changed which trip is there.
     async tripRow(row, name) {
@@ -1058,7 +1081,7 @@
 
   // Writes are counted so a load that overlaps one (and may have read the sheet before the write
   // landed) is thrown away and done again once the writes finish.
-  const WRITES = ['saveBudget', 'updateManualBalance', 'splitTransaction', 'setFields', 'setFieldBatch', 'fixCategories', 'saveGoal', 'saveTrip', 'setTripItem', 'saveCarry', 'deleteDuplicates', 'approveRule', 'dismissRule'];
+  const WRITES = ['saveBudget', 'updateManualBalance', 'splitTransaction', 'setFields', 'setFieldBatch', 'fixCategories', 'saveGoal', 'saveTrip', 'setTripItem', 'saveTripTotals', 'saveCarry', 'deleteDuplicates', 'approveRule', 'dismissRule'];
   let writing = 0, writeSeq = 0, reloadQueued = false;
   function trackWrites(src) {
     return new Proxy(src, {
@@ -1101,6 +1124,7 @@
       if (state.budgetEditing && state.budgetEditing.failed) recheckBudgetForm();
       fillFilters();
       render();
+      keepTrips();
       return 'ok';
     } catch (e) {
       if (e instanceof NeedSheetError) {
@@ -2115,7 +2139,31 @@
   }
 
   // ---- Trips: what a trip cost, whatever categories the spending is in.
-  const tripOf = (md, t) => cached(`trip:${t.row}:${insToday()}`, () => INS.trip(md, t, state.data.trips));
+  // Worked out from the transactions while they're loaded; after that, read from the trip's saved row.
+  const tripOf = (md, t) => cached(`trip:${t.row}:${insToday()}`, () => (!INS.tripLoaded(state.data, t, state.fullHistory) && INS.parseTripRecord(t.saved || [])) || INS.trip(md, t, state.data.trips));
+  // Saves the totals of trips that have started and changed since they were last saved. It runs on its
+  // own shortly after a load or a change; if it fails, the next load tries again.
+  let keepTimer = 0;
+  function keepTrips() {
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(async () => {
+      if (!state.data || !(state.data.trips || []).length) return;
+      if (writing || state.loading) { keepTrips(); return; }
+      const data = state.data, md = insModel(), today = insToday();
+      const list = data.trips.filter((t) => t.start <= today && INS.tripLoaded(data, t, state.fullHistory))
+        .map((t) => ({ trip: t, rec: INS.tripRecord(INS.trip(md, t, data.trips)) }))
+        .filter(({ trip: t, rec }) => rec.some((v, i) => String(v) !== String((t.saved || [])[i] ?? '')))
+        .map(({ trip, rec }) => ({ trip: { ...trip, added: [...trip.added], out: [...trip.out] }, values: [...rec, today] }));
+      if (!list.length) return;
+      try {
+        for (const { trip, values } of await source.saveTripTotals(list)) {
+          const t = state.data.trips.find((x) => x.row === trip.row && x.name === trip.name);
+          if (t) t.saved = values;
+        }
+      } catch (e) { /* tried again after the next load */ }
+    }, 1500);
+  }
+  const OLD_TRIP = 'Load older transactions first (the button on the trip), so its total stays right.';
   function tripDates(t) {
     const [a, b] = [t.start, t.end], y = a.slice(0, 4) === b.slice(0, 4) ? '' : `, ${a.slice(0, 4)}`;
     return a === b ? `${dayShort(a)}, ${a.slice(0, 4)}` : `${dayShort(a)}${y} – ${a.slice(0, 7) === b.slice(0, 7) ? Number(b.slice(8)) : dayShort(b)}, ${b.slice(0, 4)}`;
@@ -2126,7 +2174,7 @@
     if (open) return insTripHtml(md, open);
     state.insTrip = 0;
     const list = trips.map((t) => ({ t, r: tripOf(md, t) })), latest = list.find((x) => x.t.start <= md.today) || list[0];
-    const hero = latest ? insHero(esc(latest.t.name), fmt0(latest.r.total), tripDates(latest.t)) : insHero('Trips', 'What did it cost?', 'Add a trip\'s dates to find out');
+    const hero = latest ? insHero(esc(latest.t.name), fmt0(latest.r.total), tripDates(latest.t)) : insHero('Trips', 'Trip Viewer', 'Add a trip\'s dates to find out');
     let html = '<button class="btn-primary trip-add" id="trip-add">Add a trip</button>';
     if (!list.length) return { hero, html: html + emptyHtml('plane', 'No trips yet', 'Enter a name and the dates. Everything you spent on those days is added up, including coffee, groceries and restaurants. You can add flights and hotels you paid for earlier.') };
     html += `<div class="card">${list.map(({ t, r }) => `<button class="row" data-trip="${t.row}"><div class="name"><div>${esc(t.name)}</div>
@@ -2138,7 +2186,15 @@
     const hero = insHero(`${esc(t.name)} · ${tripDates(t)}`, fmt0(r.total), t.start > md.today ? 'Paid before the trip' : `${going ? 'So far' : days} · ${fmt0(going ? r.total / Math.max(1, Math.round((Date.parse(md.today) - Date.parse(t.start)) / 864e5) + 1) : r.perDay)} a day`);
     const pick = (x, label, counted, why) => `<div class="trip-tx">${txRowHtml(x, dayLabel(x.date) + (why ? ` · ${why}` : ''))}${x.id ? `<button class="btn-mini${counted ? '' : ' ghost'}" data-tripset="${counted ? 'in' : 'out'}" data-tid="${esc(x.id)}" aria-label="${label} ${esc(x.desc)}">${label}</button>` : ''}</div>`;
     let html = '<button class="back-btn" id="trip-back">‹ All trips</button>';
-    if (state.data.historyFrom && !state.fullHistory && t.start < state.data.historyFrom) html += `<div class="footnote">Only spending since ${monthLabel(state.data.historyFrom.slice(0, 7))} is loaded, so this trip's total is missing some. Load older months at the bottom of Transactions.</div>`;
+    if (r.saved) {
+      const max = Math.max(1, ...r.categories.map((c) => c.total));
+      html += `<div class="section-label"><span>By category</span><span>${fmt0(r.total)}</span></div><div class="card">${r.categories.map((c) => `<div class="budget-item"><div class="budget-top"><span>${esc(c.name)}</span><span>${fmt0(c.total)}</span></div>
+        <div class="bar"><i style="width:${((Math.max(0, c.total) / max) * 100).toFixed(1)}%"></i></div></div>`).join('')}</div>`;
+      html += `<div class="section-label"><span>Counted</span><span>${r.count} transaction${r.count === 1 ? '' : 's'}</span></div><div class="card">${r.list.slice().reverse().map((x) => `<div class="row"><div class="name"><div>${esc(x.desc)}</div><div class="muted small">${esc(x.category)} · ${dayShort(x.date)}, ${x.date.slice(0, 4)}</div></div><div class="amt">${fmt(-x.spent)}</div></div>`).join('')}</div>`;
+      html += '<div class="footnote">Read from the Trips tab, because this trip is older than the transactions the app loads.</div><button class="show-more" id="trip-older">Load older transactions to change it</button><button class="show-more" id="trip-edit">Edit name</button>';
+      return { hero, html };
+    }
+    if (!INS.tripLoaded(state.data, t, state.fullHistory)) html += `<div class="footnote">Only spending since ${monthLabel(state.data.historyFrom.slice(0, 7))} is loaded, so this trip's total is missing some. </div><button class="show-more" id="trip-older">Load older transactions</button>`;
     for (const [why, title] of [['before', 'Booked before this trip?'], ['after', 'Posted after you got home']]) {
       const list = r.maybe.filter((x) => x.why === why), key = 'trip-' + why;
       if (list.length) html += `<div class="section-label" data-list="${key}"><span>${title}</span><span>not counted</span></div><div class="card">${(state.insOpen[key] ? list : list.slice(0, 4)).map(({ t: x }) => pick(x, 'Add', true)).join('')}</div>${moreHtml(key, list.length, 4)}`;
@@ -2179,6 +2235,7 @@
       if (!name || !isDate(start) || !isDate(end)) { bad('Enter a name and the first and last day.'); return; }
       if (end < start) { bad('The last day is before the first day.'); return; }
       if ((state.data.trips || []).some((x) => x !== t && x.name.toLowerCase() === name.toLowerCase())) { bad('Another trip has that name.'); return; }
+      if (t && (t.start !== start || t.end !== end) && tripOf(insModel(), t).saved) { bad(OLD_TRIP); return; }
     }
     if (deleted && !window.confirm(`Delete the trip “${t.name}”? Its transactions stay as they are.`)) return;
     $('trip-save').disabled = $('trip-delete').disabled = true;
@@ -2201,6 +2258,7 @@
   async function setTripItem(row, id, counted, quiet) {
     const t = (state.data.trips || []).find((x) => x.row === row);
     if (!t || !id) return false;
+    if (tripOf(insModel(), t).saved) { toast(OLD_TRIP, 4000); return false; }
     try {
       const lists = await source.setTripItem(t, id, counted);
       const now = (state.data.trips || []).find((x) => x.row === row && x.name === t.name);
@@ -2211,6 +2269,7 @@
     }
     if (!quiet) toast(counted ? `Added to ${t.name}` : `Left out of ${t.name}`);
     if (state.tab === 'insights') renderInsights();
+    keepTrips();
     return true;
   }
   // In the transaction panel: which trip this belongs to. Saved as soon as it's picked.
@@ -2624,6 +2683,7 @@
       if ((b = hit('[data-trip]'))) { state.insView = 'trips'; state.insTrip = Number(b.dataset.trip); state.insOpen = {}; redraw(); window.scrollTo(0, 0); return; }
       if (hit('#trip-add')) { openTripForm(null); return; }
       if (hit('#trip-edit')) { openTripForm(state.data.trips.find((t) => t.row === state.insTrip)); return; }
+      if (hit('#trip-older')) { loadOlderHistory(); return; }
       if (hit('#trip-back')) { state.insTrip = 0; redraw(); window.scrollTo(0, 0); return; }
       if ((b = hit('[data-bills]'))) { state.billsOnly = b.dataset.bills; redraw(); return; }
       if ((b = hit('[data-ins]'))) {

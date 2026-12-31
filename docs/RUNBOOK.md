@@ -75,6 +75,8 @@ The automation adds the budget columns for the new year on December 28 as a copy
 
 Insights → Trips → Add a trip, with the first and last day. Everything spent on those days is counted. Tap Add next to flights and hotels paid for earlier, and Leave out for anything that wasn't part of the trip. The bank's posting date decides the day, so check the "Posted after you got home" list. One transaction can also be added from its own panel ("Part of a trip").
 
+The Trips tab keeps each trip's total, categories and charges for good. The app updates them while the trip's transactions are loaded, so don't type in columns F to M. To change a trip from years ago, open it and tap "Load older transactions to change it".
+
 ## Things that have gone wrong, and the fix
 
 **Asked to sign in every launch, or shown the Google account chooser.** The phone has two Google accounts and the app lost its memory of which one to use (usually after re-adding the icon). Sign in once more from the Home Screen app, choosing the right account; it is remembered from then on. The sign-in screen's small gray status line reports whether an account is remembered.

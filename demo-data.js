@@ -107,6 +107,10 @@
       if (i >= 0) Object.assign(demoTrips[i], { name: t.name, start: t.start, end: t.end });
       else demoTrips.push({ row: Math.max(1, ...demoTrips.map((x) => x.row)) + 1, name: t.name, start: t.start, end: t.end, added: [], out: [] });
     },
+    async saveTripTotals(list) {
+      for (const { trip, values } of list) { const t = demoTrips.find((x) => x.row === trip.row); if (t) t.saved = values; }
+      return list;
+    },
     async setTripItem(t, id, counted) {
       await new Promise((r) => setTimeout(r, 200));
       const added = t.added.filter((x) => x !== id), out = t.out.filter((x) => x !== id);

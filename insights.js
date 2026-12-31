@@ -502,14 +502,15 @@ window.Insights = (() => {
     };
     const other = new Set(all.filter((x) => x !== tr).flatMap((x) => x.added));
     const inOther = (t) => other.has(t.id) || other.has(baseId(t.id)) || all.some((x) => x !== tr && t.date >= x.start && t.date <= x.end);
-    const bill = new Set(md.bills.filter(isRegular).map((b) => b.key));
+    const bill = billsAround(md, tr.end.slice(0, 7));
     const before = shiftDays(tr.start, -240), after = shiftDays(tr.end, 4);
     const isTravel = (t) => { const c = md.cats.get(t.category); return !!c && (md.aside.has(c.name) || TRAVEL.test(c.name) || TRAVEL.test(c.group)); };
     const items = [], left = [], maybe = [];
     for (const t of md.data.txns) {
       if (t.date > md.today) continue;
       const pick = choice(t);
-      const spending = md.kind(t.category) === 'expense' || (!t.category && t.amount < 0);
+      // A category no longer on the Categories tab still counts, so an old trip's total doesn't shrink.
+      const spending = md.kind(t.category) === 'expense' || ((!t.category || !md.cats.has(t.category)) && t.amount < 0);
       const during = t.date >= tr.start && t.date <= tr.end;
       if (pick === 'in') { items.push(t); continue; }
       if (!spending) continue;
@@ -531,6 +532,47 @@ window.Insights = (() => {
     const days = daysBetween(tr.start, tr.end) + 1;
     return { items: items.sort(newest), left: left.sort((a, b) => newest(a.t, b.t)), maybe: maybe.sort((a, b) => newest(a.t, b.t)), total, days, perDay: total / days, fromSavings,
       categories: [...by].map(([name, v]) => ({ name, total: v })).filter((c) => Math.abs(c.total) >= 0.005).sort((a, b) => b.total - a.total) };
+  }
+
+  // Regular bills as they were around a month (the 4 months ending with it, or starting with it), not
+  // as they are today, so a trip's total stays the same after a bill is cancelled.
+  function billsAround(md, month) {
+    const cache = md.billsAround = md.billsAround || {};
+    if (!cache[month]) {
+      const asOf = [1, 4].map((n) => `${addMonths(month, n)}-01`).map((d) => (d < md.today ? d : md.today));
+      cache[month] = new Set([...new Set(asOf)].flatMap((d) => findBills(md.data.txns, d, md.kind, md.cats)).filter(isRegular).map((b) => b.key));
+    }
+    return cache[month];
+  }
+
+  // Whether everything a trip's total needs is loaded: its dates, the months that show which charges
+  // are regular bills, and each transaction added by hand.
+  function tripLoaded(data, tr, full) {
+    if (full || !data.historyFrom || !data.hasOlder) return true;
+    const from = data.historyFrom.slice(0, 7);
+    if (tr.start < data.historyFrom || (from > START && addMonths(tr.start.slice(0, 7), -3) < from)) return false;
+    if (!tr.added.length) return true;
+    const have = new Set(data.txns.flatMap((t) => [t.id, baseId(t.id || '')]));
+    return tr.added.every((id) => have.has(id) || have.has(baseId(id)));
+  }
+
+  // What is kept on the Trips tab: totals, categories and each charge, as plain text that reads well there.
+  function tripRecord(r) {
+    const clean = (s) => String(s).replace(/;/g, ',').replace(/\s+/g, ' ').trim(), cents = (v) => Math.round(v * 100) / 100 || 0;
+    const lines = r.items.slice().sort((a, b) => a.date.localeCompare(b.date) || b.row - a.row)
+      .map((t) => `${t.date} | ${clean(t.desc)} | ${clean(t.category) || 'Needs a category'} | ${cents(-t.amount).toFixed(2)}`);
+    let list = lines.join('; ');
+    if (list.length > 45000) list = `${list.slice(0, list.lastIndexOf('; ', 45000))}; and more`;   // a cell holds 50,000 characters
+    return [cents(r.total), r.days, cents(r.perDay), cents(r.fromSavings), r.items.length,
+      r.categories.map((c) => `${clean(c.name) || 'Needs a category'} = ${cents(c.total).toFixed(2)}`).join('; '), list];
+  }
+  // The same row read back, or null if nothing was saved yet.
+  function parseTripRecord(cells) {
+    if (typeof cells[0] !== 'number') return null;
+    const [total, days, perDay, fromSavings, count, cats, list] = cells, split = (v) => String(v || '').split(';').map((x) => x.trim()).filter(Boolean);
+    return { saved: true, total, days: Number(days) || 1, perDay: Number(perDay) || 0, fromSavings: Number(fromSavings) || 0, count: Number(count) || 0, items: [], left: [], maybe: [],
+      categories: split(cats).map((x) => { const i = x.lastIndexOf('='); return { name: x.slice(0, i).trim(), total: Number(x.slice(i + 1)) || 0 }; }).filter((c) => c.name),
+      list: split(list).map((x) => x.split(' | ')).filter((x) => x.length >= 4).map((x) => ({ date: x[0], desc: x.slice(1, -2).join(' | '), category: x[x.length - 2], spent: Number(x[x.length - 1]) || 0 })) };
   }
 
   // The months of a year that are loaded, up to this month.
@@ -783,5 +825,5 @@ window.Insights = (() => {
     return { year: y, ok: true, start, end: points[points.length - 1].v, budget, work, growth, points };
   }
 
-  return { START, parseCarry, carries, carriedIn, billList, review, trip, parseTargets, parsePlans, fundOf, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();
