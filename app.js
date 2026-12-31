@@ -42,6 +42,16 @@
     deleting: false,
     fixing: false,
     ruleBusy: null,
+    insView: 'forecast', // Insights: which of its five screens is open
+    insMonth: '',        // month picked on Compare; '' means this month
+    insAgainst: 'last',  // Compare against: 'last', 'year', 'avg' or 'budget'
+    insBy: 'cat',        // Compare by 'cat' or 'merchant'
+    insTarget: { cat: '' }, // Trends: { cat } or { merchant }; an empty cat means all spending
+    insPick: '',         // month tapped in a chart
+    insYear: '',
+    insAll: false,       // long list fully shown
+    insPaid: false,      // paid bills listed
+    whatIf: {},          // category -> monthly amount being tried out, never saved
   };
 
   // ---------- Formatting helpers ----------
@@ -268,7 +278,14 @@
   const GOALS_TAB = 'Goals';
   const GOAL_HEADERS = ['Goal', 'Target', 'Target Date', 'Account #', 'Account'];
   // The app loads the last 13 months (this month plus the 12 before it) unless older history is asked for.
-  const historyStart = () => { const d = new Date(); return localKey(new Date(d.getFullYear() - 1, d.getMonth(), 1)); };
+  // Insights compares whole years, so it reaches back to last January, but never past January 2026 for that.
+  const historyStart = () => {
+    const d = new Date();
+    const months13 = localKey(new Date(d.getFullYear() - 1, d.getMonth(), 1));
+    const lastJan = `${d.getFullYear() - 1}-01-01`, floor = `${window.Insights.START}-01`;
+    const forYears = lastJan > floor ? lastJan : floor;
+    return months13 < forYears ? months13 : forYears;
+  };
   const LOG_TAB = 'Removed Duplicates';
   const ALERTS_TAB = 'Alerts';
   const RULES_TAB = 'Suggested Rules';
@@ -403,7 +420,7 @@
       const ignore = setting('Ignore accounts for connection alerts').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
       // Optional header photos: "Photo: Accounts" etc. on the Automation Settings tab (direct https image links).
       const photos = {};
-      for (const k of ['Accounts', 'Budget', 'Transactions', 'Connections']) {
+      for (const k of ['Accounts', 'Budget', 'Insights', 'Transactions', 'Connections']) {
         const u = setting('Photo: ' + k).trim();
         if (/^https:\/\/[^\s"'()<>]+$/i.test(u)) photos[k.toLowerCase()] = u;
       }
@@ -497,6 +514,10 @@
         for (const [id, b] of Object.entries(best)) balAgo[id] = b;
       }
 
+      // Month-end net worth for Insights, from the same Balance History columns.
+      const netHistory = bhCols ? window.Insights.netWorth(accounts,
+        bhCols[0].map((d, i) => ({ d: toDateKey(d), id: String(bhCols[1][i] ?? ''), v: Number(bhCols[2][i]) || 0 })), localKey(now)) : [];
+
       // Savings goals from the Goals tab.
       const goals = goalRows.map((r, i) => ({
         row: i + 2, name: String(r[0] ?? '').trim(), target: Math.abs(Number(r[1]) || 0),
@@ -514,7 +535,7 @@
         count: Number(r[3]) || 0, uncategorized: Number(r[4]) || 0,
       })).filter((r) => !r.status && r.keyword && r.category);
 
-      return { accounts, categories, txns, netWorthStart, alerts, rules, ignore, photos, fixedCats, hasNote: !!tx.Note, hasReviewed: !!tx.Reviewed,
+      return { accounts, categories, txns, netWorthStart, netHistory, alerts, rules, ignore, photos, fixedCats, hasNote: !!tx.Note, hasReviewed: !!tx.Reviewed,
         historyFrom: cutoff, hasOlder, goals, balAgo, hasAsk: !!tx.Ask };
     },
 
@@ -967,7 +988,7 @@
   // Header photos chosen on the Automation Settings tab replace the built-in ones.
   function applyPhotos(photos) {
     const root = document.documentElement.style;
-    for (const k of ['accounts', 'budget', 'transactions', 'connections']) {
+    for (const k of ['accounts', 'budget', 'insights', 'transactions', 'connections']) {
       const u = photos && photos[k];
       if (u) root.setProperty(`--photo-${k}`, `url("${u.replace(/"/g, '%22')}")`);
       else root.removeProperty(`--photo-${k}`);
@@ -992,7 +1013,7 @@
 
   // ---------- Rendering ----------
 
-  const TITLES = { home: 'Accounts', budget: 'Budget', tx: 'Transactions', connections: 'To do' };
+  const TITLES = { home: 'Accounts', budget: 'Budget', insights: 'Insights', tx: 'Transactions', connections: 'To do' };
 
   function render() {
     $('title').textContent = TITLES[state.tab];
@@ -1001,6 +1022,7 @@
     if (!state.data) return;
     if (state.tab === 'home') renderHome();
     if (state.tab === 'budget') renderBudget();
+    if (state.tab === 'insights') renderInsights();
     if (state.tab === 'tx') renderTx();
     if (state.tab === 'connections') renderConnections();
     if (state.countUp) { state.countUp = false; animateCounts(); }
@@ -1528,6 +1550,339 @@
     html += budgetMonthSelect();
     html += list.length ? txGroupsHtml(list, false) : emptyHtml('list', `No ${esc(name.trim())} transactions`, `Nothing in this category for ${label}.`);
     $('view-budget').innerHTML = html;
+  }
+
+  // ---------- Insights ----------
+  // The math lives in insights.js. This part only draws it.
+
+  const INS = window.Insights;
+  const INS_VIEWS = [['forecast', 'Forecast'], ['compare', 'Compare'], ['trends', 'Trends'], ['year', 'Year'], ['worth', 'Net worth']];
+  const insToday = () => localKey(new Date());
+  const insModel = () => cached('insights:' + insToday(), () => INS.model(state.data, insToday()));
+  const insForecast = () => cached('forecast:' + insToday(), () => INS.forecast(insModel(), isFixedCat));
+  const monthShort = (m) => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString('en-US', { month: 'short' });
+  const monthOnly = (m) => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString('en-US', { month: 'long' });
+  const dayShort = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+  const signed = (n) => (Math.round(n) === 0 ? '$0' : `${n > 0 ? '+' : '−'}${fmt0(Math.abs(n))}`);
+  const segHtml = (attr, list, cur) => `<div class="seg">${list.map(([v, label]) => `<button data-${attr}="${v}" class="${v === cur ? 'on' : ''}" aria-pressed="${v === cur}">${label}</button>`).join('')}</div>`;
+  const statHtml = (label, value, cls = '') => `<div class="ins-stat"><span>${label}</span><b class="${cls}">${value}</b></div>`;
+  const insHero = (label, big, sub, cls = '') => `<div class="hero photo photo-insights"><div class="label">${label}</div>
+    <div class="big">${big}</div><div class="small ${cls || 'muted'}">${sub}</div></div>`;
+
+  function renderInsights() {
+    const v = state.insView;
+    const md = insModel();
+    const body = { forecast: insForecastHtml, compare: insCompareHtml, trends: insTrendsHtml, year: insYearHtml, worth: insWorthHtml }[v](md);
+    $('view-insights').innerHTML = body.hero + `<div class="ins-nav">${segHtml('ins', INS_VIEWS, v)}</div>` + body.html;
+  }
+
+  // A round top for a chart scale: 0, half and top get grid lines.
+  function niceTop(v) {
+    if (!(v > 0)) return 100;
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((n) => n * p).find((n) => n >= v);
+  }
+  const axisMoney = (v) => (Math.abs(v) >= 1e6 ? `$${+(v / 1e6).toFixed(2)}M` : Math.abs(v) >= 1000 ? `$${+(v / 1000).toFixed(1)}k` : `$${Math.round(v)}`).replace('$-', '−$');
+  const CH = { w: 340, h: 176, l: 40, r: 4, t: 10, b: 20 };   // chart box, in drawing units
+  const gridHtml = (y, ticks) => ticks.map((v) => `<line class="ch-grid" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>
+    <text class="ch-t" x="${CH.l - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${axisMoney(v)}</text>`).join('');
+  // A bar with a rounded top and a flat base.
+  const barPath = (x, y, w, base) => {
+    const h = base - y, r = Math.min(4, w / 2, h);
+    return h < 0.5 ? '' : `M${x} ${base}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${base}Z`;
+  };
+
+  // Monthly bars. cols = [{ month, bars: [{ v, cls }], mark, est, label }]; mark is the budget for that month.
+  function barsHtml(cols, sel, label) {
+    const top = niceTop(Math.max(...cols.flatMap((c) => [...c.bars.map((b) => b.v), c.mark || 0])));
+    const base = CH.h - CH.b, y = (v) => base - (Math.max(0, v) / top) * (base - CH.t);
+    const step = (CH.w - CH.l - CH.r) / cols.length;
+    const n = cols[0].bars.length, w = Math.min(24, (step - 5 - 2 * (n - 1)) / n);
+    let out = gridHtml(y, [0, top / 2, top]);
+    cols.forEach((c, i) => {
+      const x0 = CH.l + step * i, left = x0 + (step - (w * n + 2 * (n - 1))) / 2;
+      if (c.month === sel) out += `<rect class="ch-sel" x="${x0.toFixed(1)}" y="${CH.t - 6}" width="${step.toFixed(1)}" height="${CH.h - CH.t + 6}" rx="6"/>`;
+      c.bars.forEach((b, j) => { out += `<path class="${b.cls}${c.est ? ' est' : ''}" d="${barPath(+(left + j * (w + 2)).toFixed(1), +y(b.v).toFixed(1), +w.toFixed(1), base)}"/>`; });
+      if (c.mark) out += `<line class="ch-mark" x1="${(x0 + 1).toFixed(1)}" x2="${(x0 + step - 1).toFixed(1)}" y1="${y(c.mark).toFixed(1)}" y2="${y(c.mark).toFixed(1)}"/>`;
+      out += `<text class="ch-t${c.month === sel ? ' on' : ''}" x="${(x0 + step / 2).toFixed(1)}" y="${CH.h - 5}" text-anchor="middle">${monthShort(c.month)[0]}</text>
+        <rect class="ch-hit" data-pick="${c.month}" x="${x0.toFixed(1)}" y="0" width="${step.toFixed(1)}" height="${CH.h}" role="button" aria-label="${esc(c.label)}"><title>${esc(c.label)}</title></rect>`;
+    });
+    return `<svg class="chart" viewBox="0 0 ${CH.w} ${CH.h}" role="group" aria-label="${esc(label)}">${out}</svg>`;
+  }
+
+  // ---- Forecast: where this month will end, bills still to come, and what's safe to spend.
+  function insForecastHtml(md) {
+    const f = insForecast();
+    const diff = f.projected - f.budget, name = monthOnly(f.month), last = f.day === f.dim;
+    const hero = insHero(last ? `${name} spending` : `${name} is heading for`, `<span data-count="${f.projected}">${fmt0(f.projected)}</span>`,
+      !f.budget ? 'No budget set for this month' : Math.abs(diff) < 1 ? `Right on the ${fmt0(f.budget)} budget` : `${fmt0(Math.abs(diff))} ${diff > 0 ? 'over' : 'under'} the ${fmt0(f.budget)} budget`,
+      f.budget && diff >= OVER_BY ? 'neg' : '');
+    const daysLeft = f.dim - f.day + 1;
+    let html = `<div class="card ins-card"><div class="ins-stats">
+      ${statHtml('Safe to spend', f.safe >= 0 ? fmt0(f.safe) : `${fmt0(-f.safe)} over`, f.safe < 0 ? 'neg' : '')}
+      ${statHtml(daysLeft === 1 ? 'Today' : `A day, for ${daysLeft} days`, f.safe > 0 ? fmt0(f.safe / daysLeft) : '$0')}
+      ${statHtml('Bills to come', fmt0(f.reserved))}</div>
+      <div class="muted small">Safe to spend is the month's budget, less what's spent and the bills still to come.</div></div>`;
+
+    // Running total by day, then a dotted line to the projected month end.
+    const top = niceTop(Math.max(f.projected, f.budget, ...f.cum)), base = CH.h - CH.b;
+    const y = (v) => base - (Math.max(0, v) / top) * (base - CH.t), x = (d) => CH.l + ((d - 1) / (f.dim - 1)) * (CH.w - CH.l - CH.r - 6);
+    const pts = f.cum.map((v, i) => `${x(i + 1).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+    html += `<div class="card ins-card"><div class="ins-key"><span><i class="k-line"></i>Spent</span>${last ? '' : '<span><i class="k-dot"></i>Projected</span>'}${f.budget ? '<span><i class="k-dash"></i>Budget</span>' : ''}</div>
+      <svg class="chart" viewBox="0 0 ${CH.w} ${CH.h}" role="img" aria-label="Spent ${fmt0(f.spent)} by day ${f.day}, projected ${fmt0(f.projected)} by day ${f.dim}, budget ${fmt0(f.budget)}">
+      ${gridHtml(y, [0, top / 2, top])}
+      ${f.budget ? `<line class="ch-mark" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(f.budget).toFixed(1)}" y2="${y(f.budget).toFixed(1)}"/>` : ''}
+      <polyline class="ch-line" points="${pts}"/>
+      ${last ? '' : `<line class="ch-line dotted" x1="${x(f.day).toFixed(1)}" y1="${y(f.spent).toFixed(1)}" x2="${x(f.dim).toFixed(1)}" y2="${y(f.projected).toFixed(1)}"/>
+        <circle class="ch-end hollow" cx="${x(f.dim).toFixed(1)}" cy="${y(f.projected).toFixed(1)}" r="4"/>`}
+      <circle class="ch-end" cx="${x(f.day).toFixed(1)}" cy="${y(f.spent).toFixed(1)}" r="4"/>
+      <text class="ch-t" x="${CH.l}" y="${CH.h - 5}">${monthShort(f.month)} 1</text><text class="ch-t" x="${CH.w - CH.r}" y="${CH.h - 5}" text-anchor="end">${monthShort(f.month)} ${f.dim}</text></svg>
+      <div class="muted small">${fmt0(f.spent)} spent so far.${last ? '' : md.done.length ? ' The rest is bills at their usual amount, plus everyday spending from this month\'s pace and your usual month.' : ' With no earlier months yet, the rest assumes the same pace.'}</div></div>`;
+
+    const over = f.rows.filter((r) => r.budget && r.projected >= r.budget + OVER_BY).sort((a, b) => (b.projected - b.budget) - (a.projected - a.budget));
+    const unplanned = f.rows.filter((r) => !r.budget && r.projected >= OVER_BY).sort((a, b) => b.projected - a.projected);
+    const fine = f.rows.filter((r) => !over.includes(r) && !unplanned.includes(r)).sort((a, b) => a.name.localeCompare(b.name));
+    const row = (r) => {
+      const max = Math.max(r.budget, r.projected, 1), isOver = over.includes(r);
+      return `<button class="budget-item" data-trend="${esc(r.name)}"><div class="budget-top"><span>${esc(r.name.trim())}</span>
+        <span>${fmt0(r.projected)} <span class="of">/ ${fmt0(r.budget)}</span> <span class="chev">›</span></span></div>
+        <div class="bar-wrap"><div class="bar two ${isOver ? 'over' : r.budget ? '' : 'warn'}"><i style="width:${(Math.max(0, r.projected) / max) * 100}%" class="soft"></i><i style="width:${(Math.min(Math.max(0, r.spent), Math.max(0, r.projected)) / max) * 100}%"></i></div></div>
+        <div class="pace ${isOver ? 'over' : ''}">${fmt0(r.spent)} spent${r.budget ? ` · ${fmt0(Math.abs(r.projected - r.budget))} ${Math.round(r.projected) > Math.round(r.budget) ? 'over' : 'under'}` : ' · no budget'}</div></button>`;
+    };
+    const group = (title, list) => (list.length ? `<div class="section-label"><span>${title}</span><span>${list.length}</span></div><div class="card">${list.map(row).join('')}</div>` : '');
+    html += group(last ? 'Over budget' : 'Likely to go over', over) + insBillsHtml(f) + group('No budget set', unplanned) + group('Within budget', fine);
+    const uncat = state.data.txns.filter((t) => !t.category && t.amount < 0 && t.date.startsWith(f.month));
+    if (uncat.length) html += `<div class="footnote">${uncat.length} transaction${uncat.length === 1 ? '' : 's'} with no category (${fmt0(-uncat.reduce((s, t) => s + t.amount, 0))}) not counted.</div>`;
+    return { hero, html };
+  }
+
+  function insBillsHtml(f) {
+    const { due, soon, paid } = f.bills;
+    if (!due.length && !soon.length && !paid.length) return '';
+    const row = (b, status, cls) => `<button class="row" data-merchant="${esc(b.key)}"><div class="name"><div>${esc(b.name)}</div>
+      <div class="small ${cls}">${status}</div></div><div class="amt">${fmt0(b.amount)}</div></button>`;
+    let html = '<div class="section-label"><span>Upcoming bills</span></div><div class="card">';
+    html += due.map((b) => (b.late ? row(b, `Late · expected ${dayShort(b.date)}`, 'warn-t') : row(b, `Expected ${dayShort(b.date)}`, 'muted'))).join('');
+    html += soon.map((b) => row(b, `Expected ${dayShort(b.date)}`, 'muted')).join('');
+    if (!due.length && !soon.length) html += '<div class="row"><div class="muted small">No regular bills expected in the next two weeks.</div></div>';
+    if (paid.length) {
+      html += `<button class="row" id="ins-paid" aria-expanded="${state.insPaid}"><div class="name"><div>Paid this month</div><div class="muted small">${paid.length} bill${paid.length === 1 ? '' : 's'}</div></div>
+        <div class="amt">${fmt0(paid.reduce((s, b) => s + b.amount, 0))} <span class="chev${state.insPaid ? ' open' : ''}">›</span></div></button>`;
+      if (state.insPaid) html += paid.map((b) => row(b, `Paid ${dayShort(b.date)}`, 'muted')).join('');
+    }
+    return html + '</div>';
+  }
+
+  // ---- Compare: one month against another, the average, or the budget, by category or merchant.
+  function insCompareHtml(md) {
+    const month = md.months.includes(state.insMonth) ? state.insMonth : md.month;
+    const hasYear = md.months.includes(INS.addMonths(month, -12));
+    const against = state.insAgainst === 'year' && !hasYear ? 'last' : state.insAgainst;
+    const by = against === 'budget' ? 'cat' : state.insBy;
+    const c = INS.compare(md, month, against, by);
+    const prev = INS.addMonths(month, -1);
+    const vs = { last: monthOnly(prev), year: monthLabel(INS.addMonths(month, -12)), avg: c.base.length === 1 ? monthOnly(c.base[0]) : `your ${c.base.length}-month average`, budget: 'budget' }[against];
+    const d = c.now - c.was;
+    const hero = insHero(`${monthLabel(month)}${c.through ? `, through day ${c.through}` : ''}`, fmt0(c.now),
+      !c.ok ? 'Nothing earlier to compare with' : Math.abs(d) < 1 ? `The same as ${vs}` : `${fmt0(Math.abs(d))} ${d > 0 ? 'more' : 'less'} than ${vs}${c.through ? ' by the same day' : ''}`);
+    const i = md.months.indexOf(month);
+    let html = `<div class="month-nav"><button class="mn-arrow" data-imonth="${md.months[i - 1] || ''}" aria-label="Previous month"${i > 0 ? '' : ' disabled'}>‹</button>
+      <select id="ins-month" class="month-select" aria-label="Month">${md.months.slice().reverse().map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${monthLabel(m)}</option>`).join('')}</select>
+      <button class="mn-arrow" data-imonth="${md.months[i + 1] || ''}" aria-label="Next month"${i < md.months.length - 1 ? '' : ' disabled'}>›</button></div>`;
+    html += `<div class="ins-filters">${segHtml('against', [['last', 'Last month'], ...(hasYear ? [['year', 'Last year']] : []), ['avg', 'Average'], ['budget', 'Budget']], against)}
+      ${against === 'budget' ? '' : segHtml('by', [['cat', 'Category'], ['merchant', 'Merchant']], by)}</div>`;
+    if (!c.ok) return { hero, html: html + emptyHtml('chart', `Nothing before ${monthOnly(month)}`, `Insights starts in ${monthLabel(md.months[0])}.`) };
+    const max = Math.max(1, ...c.rows.map((r) => Math.abs(r.diff)));
+    const shown = state.insAll ? c.rows : c.rows.slice(0, 15);
+    html += '<div class="card">' + shown.map((r) => {
+      const w = (Math.abs(r.diff) / max) * 50, more = r.diff > 0;
+      return `<button class="budget-item" data-${by === 'merchant' ? 'merchant' : 'trend'}="${esc(r.key)}"><div class="budget-top"><span>${esc(r.name.trim())}</span><span>${signed(r.diff)}</span></div>
+        <div class="diff"><i class="${more ? 'more' : 'less'}" style="width:${w.toFixed(1)}%"></i></div>
+        <div class="pace">${fmt0(r.now)} against ${fmt0(r.was)}</div></button>`;
+    }).join('') + (shown.length ? '' : emptyHtml('chart', 'No spending to compare')) + '</div>';
+    if (shown.length < c.rows.length) html += `<button class="show-more" id="ins-all">Show all ${c.rows.length}</button>`;
+    if (against === 'budget' && month === md.month && insForecast().day < insForecast().dim) html += '<div class="footnote">The month isn\'t over: this is spending so far against the full month\'s budget.</div>';
+    return { hero, html };
+  }
+
+  // ---- Trends: up to 12 months of a category, a merchant, or everything, against its budget.
+  function insTrendsHtml(md) {
+    const target = state.insTarget;
+    const t = INS.trend(md, target);
+    const mName = target.merchant && t.txns.length ? t.txns.slice().sort((a, b) => b.date.localeCompare(a.date))[0].desc : '';
+    const name = target.merchant ? mName || 'Merchant' : target.cat ? target.cat.trim() : 'All spending';
+    const hero = insHero(esc(name), t.full ? `${fmt0(t.average)} <span class="muted small" style="font-weight:400">a month</span>` : fmt0(t.points[t.points.length - 1].spent),
+      t.budgeted ? `Over budget in ${t.over} of ${t.budgeted} full month${t.budgeted === 1 ? '' : 's'}` : t.full ? `Average of ${t.full} full month${t.full === 1 ? '' : 's'}` : 'So far this month');
+    const cats = [...md.byCat.keys()].sort((a, b) => a.localeCompare(b));
+    let html = target.merchant ? `<button class="back-btn" id="ins-unmerchant">‹ ${esc(target.cat ? target.cat.trim() : 'All spending')}</button>`
+      : `<select id="ins-cat" class="ins-select" aria-label="Category"><option value="">All spending</option>${cats.map((c) => `<option value="${esc(c)}"${c === target.cat ? ' selected' : ''}>${esc(c.trim())}</option>`).join('')}</select>`;
+    const sel = t.points.some((p) => p.month === state.insPick) ? state.insPick : md.month;
+    const cur = t.points.find((p) => p.month === sel);
+    const isOver = (p) => p.budget && p.spent >= p.budget + OVER_BY;
+    html += `<div class="card ins-card"><div class="ins-key"><span><i class="k-s1"></i>Spent</span>${t.budgeted || cur.budget ? '<span><i class="k-over"></i>Over budget</span><span><i class="k-dash"></i>Budget</span>' : ''}</div>
+      ${barsHtml(t.points.map((p) => ({ month: p.month, bars: [{ v: p.spent, cls: isOver(p) ? 'ch-over' : 'ch-s1' }], mark: p.budget,
+        label: `${monthLabel(p.month)}: ${fmt0(p.spent)}${p.budget ? ` of ${fmt0(p.budget)} budget` : ''}` })), sel, `${name} by month`)}
+      <div class="ins-pick"><b>${monthLabel(sel)}</b><span>${fmt0(cur.spent)}${cur.budget ? ` <span class="of">of ${fmt0(cur.budget)}</span>` : ''}</span></div></div>`;
+    if (t.full >= 3) {
+      html += `<div class="card ins-card"><div class="ins-stats">${statHtml('Highest month', `${fmt0(t.high.spent)}`)}${statHtml('In', monthLabel(t.high.month).replace(/^(\w{3})\w*/, '$1'))}
+        ${t.fits && !target.merchant ? statHtml('Budget that fits', fmt0(t.fits)) : ''}</div>
+        ${t.fits && !target.merchant ? `<div class="muted small">${fmt0(t.fits)} a month would have covered ${t.covers} of the last ${t.full} full months.</div>` : ''}</div>`;
+    }
+    if (t.merchants.length > 1) {
+      const list = state.insAll ? t.merchants : t.merchants.slice(0, 8);
+      html += `<div class="section-label"><span>Where it goes</span><span>${t.points.length} month${t.points.length === 1 ? '' : 's'}</span></div><div class="card">${list.map((r) => `<button class="row" data-merchant="${esc(r.key)}">
+        <div class="name"><div>${esc(r.name)}</div><div class="muted small">${r.count} time${r.count === 1 ? '' : 's'} · ${fmt0(r.total / r.count)} each</div></div><div class="amt">${fmt0(r.total)} <span class="chev">›</span></div></button>`).join('')}</div>`;
+      if (list.length < t.merchants.length) html += `<button class="show-more" id="ins-all">Show all ${t.merchants.length}</button>`;
+    }
+    if (target.cat || target.merchant) {
+      const list = t.txns.filter((x) => x.date.startsWith(sel)).sort((a, b) => b.date.localeCompare(a.date) || a.row - b.row);
+      html += `<div class="section-label"><span>${monthLabel(sel)}</span><span>${list.length} transaction${list.length === 1 ? '' : 's'}</span></div>`;
+      html += list.length ? `<div class="card">${list.map((x) => txRowHtml(x, dayLabel(x.date))).join('')}</div>` : emptyHtml('list', `Nothing in ${monthOnly(sel)}`);
+    }
+    return { hero, html };
+  }
+
+  // ---- Year: income and spending by month with an estimated year end, and what-if changes.
+  function insYearHtml(md) {
+    const years = [...new Set(md.months.map((m) => m.slice(0, 4)))];
+    const y = years.includes(state.insYear) ? state.insYear : md.month.slice(0, 4);
+    const r = INS.year(md, y, insForecast());
+    const hero = insHero(`${y}${r.estimated ? ', estimated' : ''}`, `${fmt0(Math.abs(r.saved))} <span class="muted small" style="font-weight:400">${r.saved >= 0 ? 'left over' : 'short'}</span>`,
+      `${fmt0(r.income)} in · ${fmt0(r.spent)} spent`);
+    const i = years.indexOf(y);
+    const sel = r.points.some((p) => p.month === state.insPick) ? state.insPick : r.points.some((p) => p.month === md.month) ? md.month : r.points[r.points.length - 1].month;
+    const cur = r.points.find((p) => p.month === sel);
+    let html = years.length > 1 ? `<div class="month-nav"><button class="mn-arrow" data-iyear="${years[i - 1] || ''}" aria-label="Previous year"${i > 0 ? '' : ' disabled'}>‹</button>
+      <div class="month-select ins-year">${y}</div><button class="mn-arrow" data-iyear="${years[i + 1] || ''}" aria-label="Next year"${i < years.length - 1 ? '' : ' disabled'}>›</button></div>` : '';
+    html += `<div class="card ins-card"><div class="ins-key"><span><i class="k-s2"></i>Income</span><span><i class="k-s1"></i>Spending</span>${r.estimated ? '<span><i class="k-est"></i>Lighter = estimate</span>' : ''}</div>
+      ${barsHtml(r.points.map((p) => ({ month: p.month, est: p.est, bars: [{ v: p.income, cls: 'ch-s2' }, { v: p.spent, cls: 'ch-s1' }],
+        label: `${monthLabel(p.month)}${p.est ? ' (estimate)' : ''}: ${fmt0(p.income)} in, ${fmt0(p.spent)} spent` })), sel, `Income and spending in ${y}`)}
+      <div class="ins-pick"><b>${monthOnly(sel)}${cur.est ? ' (estimate)' : ''}</b><span>${signed(cur.income - cur.spent)}</span></div>
+      <div class="muted small">${fmt0(cur.income)} in, ${fmt0(cur.spent)} spent.</div></div>`;
+    const diff = r.spent - r.budget;
+    // Only a year with a budget in every month is a fair match for a year of spending.
+    if (r.budgetMonths === r.points.length) html += `<div class="card ins-card"><div class="ins-stats">${statHtml('Spending', fmt0(r.spent))}${statHtml('Budget', fmt0(r.budget))}${statHtml(diff > 0 ? 'Over' : 'Under', fmt0(Math.abs(diff)), diff > 0 ? 'neg' : 'pos')}</div></div>`;
+    else if (r.budgetMonths) html += `<div class="footnote">The budget comparison shows once every month of ${y} has a budget.</div>`;
+    if (r.estimated) html += `<div class="footnote">${md.done.length ? `Estimated months use your average of the last ${Math.min(12, md.done.length)} full month${md.done.length === 1 ? '' : 's'}.` : 'Estimates start once there is a full month of history.'}</div>`;
+    return { hero, html: html + insWhatIfHtml(md) };
+  }
+
+  // What if: try a different monthly amount for a category. Nothing is saved to the sheet.
+  // The usual amount is rounded to the slider's step, so an untouched slider changes nothing.
+  const whatIfStep = (v) => (v >= 1000 ? 25 : v >= 200 ? 10 : 5);
+  const whatIfUsual = (md, name) => { const v = INS.usualFor(md, name), step = whatIfStep(v); return Math.round(v / step) * step; };
+  const whatIfCats = (md) => [...md.byCat.keys()].map((name) => ({ name, usual: whatIfUsual(md, name) })).filter((c) => c.usual >= 5).sort((a, b) => b.usual - a.usual);
+  function whatIfTotals(md) {
+    const u = INS.usual(md);
+    const monthly = Object.entries(state.whatIf).reduce((s, [name, v]) => s + (whatIfUsual(md, name) - v), 0);
+    return { monthly, before: u.income - u.spent, after: u.income - u.spent + monthly };
+  }
+  const whatIfResult = (md) => {
+    const w = whatIfTotals(md);
+    return `<div class="ins-stats">${statHtml(w.monthly >= 0 ? 'Saved a year' : 'Extra a year', fmt0(Math.abs(w.monthly * 12)), Math.round(w.monthly) === 0 ? '' : w.monthly > 0 ? 'pos' : 'neg')}
+      ${statHtml('Left a month', fmt0(w.after))}${statHtml('Left now', fmt0(w.before))}</div>`;
+  };
+  const whatIfLine = (usual, v) => `${fmt0(v)} <span class="of">usually ${fmt0(usual)}</span>`;
+  function insWhatIfHtml(md) {
+    const cats = whatIfCats(md);
+    if (!cats.length) return '';
+    const on = Object.keys(state.whatIf);
+    let html = `<div class="section-label"><span>What if</span>${on.length ? '<button class="btn-mini ghost" id="whatif-clear">Start over</button>' : ''}</div><div class="card ins-card">`;
+    for (const name of on) {
+      const c = cats.find((x) => x.name === name);
+      if (!c) continue;
+      const step = whatIfStep(INS.usualFor(md, name)), max = Math.max(step, Math.ceil((c.usual * 2) / step) * step);
+      html += `<div class="whatif"><div class="budget-top"><span>${esc(name.trim())}</span><span data-wline="${esc(name)}">${whatIfLine(c.usual, state.whatIf[name])}</span></div>
+        <input type="range" min="0" max="${max}" step="${step}" value="${state.whatIf[name]}" data-whatif="${esc(name)}" aria-label="${esc(name.trim())} a month"></div>`;
+    }
+    html += `<select id="whatif-add" class="ins-select" aria-label="Pick a category to change"><option value="">${on.length ? 'Change another category…' : 'Pick a category to change…'}</option>${cats.filter((c) => !on.includes(c.name))
+      .map((c) => `<option value="${esc(c.name)}">${esc(c.name.trim())} (${fmt0(c.usual)} a month)</option>`).join('')}</select>`;
+    if (on.length) html += `<div id="whatif-result" aria-live="polite">${whatIfResult(md)}</div>`;
+    return html + '<div class="muted small">Just for trying things out. Your budget in the sheet doesn\'t change.</div></div>';
+  }
+
+  // ---- Net worth: month-end line from Balance History, with assets and debts under it.
+  function insLine(points, key, sel, cls, label) {
+    const vals = points.map((p) => p[key]);
+    const lo = Math.min(...vals), hi = Math.max(...vals), span = Math.max(hi - lo, Math.abs(hi) * 0.02, 100);
+    // This scale starts near the lowest value, not at zero, so month-to-month change shows.
+    const step = niceTop(span * 0.75), from = Math.floor(lo / step) * step;
+    let to = from + step; while (to < hi) to += step;
+    const base = CH.h - CH.b, y = (v) => base - ((v - from) / (to - from)) * (base - CH.t);
+    const l = CH.l + 8, w = (CH.w - l - CH.r - 6) / Math.max(1, points.length - 1), x = (i) => l + 4 + w * i;
+    const ticks = []; for (let v = from; v <= to + 1; v += step) ticks.push(v);
+    const si = points.findIndex((p) => p.month === sel);
+    return `<svg class="chart" viewBox="0 0 ${CH.w} ${CH.h}" role="group" aria-label="${esc(label)}">${gridHtml(y, ticks)}
+      <line class="ch-cross" x1="${x(si).toFixed(1)}" x2="${x(si).toFixed(1)}" y1="${CH.t}" y2="${base}"/>
+      <polyline class="ch-line ${cls}" points="${vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"/>
+      <circle class="ch-end ${cls}" cx="${x(si).toFixed(1)}" cy="${y(vals[si]).toFixed(1)}" r="4"/>
+      ${points.map((p, i) => `<text class="ch-t${p.month === sel ? ' on' : ''}" x="${x(i).toFixed(1)}" y="${CH.h - 5}" text-anchor="middle">${points.length > 14 && i % 2 ? '' : monthShort(p.month)[0]}</text>
+        <rect class="ch-hit" data-pick="${p.month}" x="${(x(i) - w / 2).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${CH.h}" role="button" aria-label="${monthLabel(p.month)}: ${fmt0(p[key])}"><title>${monthLabel(p.month)}: ${fmt0(p[key])}</title></rect>`).join('')}</svg>`;
+  }
+  function insWorthHtml() {
+    const all = state.data.netHistory || [];
+    const live = state.data.accounts.filter((a) => !a.hidden).reduce((s, a) => s + a.balance, 0);
+    if (all.length < 2) return { hero: insHero('Net worth', fmt0(live), 'Today'), html: emptyHtml('chart', 'Not enough history yet', 'This fills in as Balance History grows in your sheet.') };
+    const pts = all.slice(-24), first = pts[0], last = pts[pts.length - 1], d = last.net - first.net;
+    const hero = insHero('Net worth', `<span data-count="${last.net}">${fmt0(last.net)}</span>`, `${signed(d)} since the end of ${monthLabel(first.month)}`, d >= 0 ? 'pos' : 'neg');
+    const sel = pts.some((p) => p.month === state.insPick) ? state.insPick : last.month;
+    const i = pts.findIndex((p) => p.month === sel), cur = pts[i], prev = pts[i - 1];
+    const block = (title, key, cls, label) => `<div class="section-label"><span>${title}</span><span>${fmt0(cur[key])}</span></div><div class="card ins-card">${insLine(pts, key, sel, cls, label)}</div>`;
+    const html = `<div class="card ins-card">${insLine(pts, 'net', sel, '', 'Net worth by month')}
+      <div class="ins-pick"><b>${sel === last.month ? 'Today' : `End of ${monthLabel(sel)}`}</b><span>${fmt0(cur.net)}</span></div>
+      <div class="muted small">${prev ? `${signed(cur.net - prev.net)} from the month before.` : 'The first month shown.'} Tap a month to see it.</div></div>`
+      + block('Assets', 'assets', 's2', 'Assets by month') + block('Debts', 'debts', 'over', 'Debts by month')
+      + '<div class="footnote">An account added partway through counts at its first balance in earlier months. These charts don\'t start at zero.</div>';
+    return { hero, html };
+  }
+
+  function openTrend(target) {
+    state.insView = 'trends';
+    state.insTarget = target;
+    state.insPick = '';
+    state.insAll = false;
+    renderInsights();
+    window.scrollTo(0, 0);
+  }
+
+  function bindInsights() {
+    const view = $('view-insights');
+    const redraw = () => renderInsights();
+    view.onclick = (e) => {
+      const hit = (sel) => e.target.closest(sel);
+      let b;
+      if ((b = hit('[data-ins]'))) { state.insView = b.dataset.ins; state.insAll = false; state.insPick = ''; redraw(); window.scrollTo(0, 0); return; }
+      if ((b = hit('[data-against]'))) { state.insAgainst = b.dataset.against; state.insAll = false; redraw(); return; }
+      if ((b = hit('[data-by]'))) { state.insBy = b.dataset.by; state.insAll = false; redraw(); return; }
+      if ((b = hit('[data-imonth]'))) { if (b.dataset.imonth) { state.insMonth = b.dataset.imonth; redraw(); } return; }
+      if ((b = hit('[data-iyear]'))) { if (b.dataset.iyear) { state.insYear = b.dataset.iyear; state.insPick = ''; redraw(); } return; }
+      if ((b = hit('[data-pick]'))) { state.insPick = b.dataset.pick; redraw(); return; }
+      if (hit('#ins-all')) { state.insAll = true; redraw(); return; }
+      if (hit('#ins-paid')) { state.insPaid = !state.insPaid; redraw(); return; }
+      if (hit('#whatif-clear')) { state.whatIf = {}; redraw(); return; }
+      if (hit('#ins-unmerchant')) { openTrend({ cat: state.insTarget.cat || '' }); return; }
+      if ((b = hit('[data-trend]'))) { openTrend({ cat: b.dataset.trend }); return; }
+      if ((b = hit('[data-merchant]'))) { openTrend({ merchant: b.dataset.merchant, cat: '' }); return; }
+      if ((b = hit('.tx'))) openSheet(state.data.txns[Number(b.dataset.idx)]);
+    };
+    view.onchange = (e) => {
+      if (e.target.id === 'ins-month') { state.insMonth = e.target.value; redraw(); }
+      if (e.target.id === 'ins-cat') openTrend({ cat: e.target.value });
+      if (e.target.id === 'whatif-add' && e.target.value) {
+        state.whatIf[e.target.value] = whatIfUsual(insModel(), e.target.value);
+        redraw();
+      }
+    };
+    // Dragging a slider updates the numbers in place; redrawing would drop the drag.
+    view.oninput = (e) => {
+      const name = e.target.dataset && e.target.dataset.whatif;
+      if (!name) return;
+      const md = insModel();
+      state.whatIf[name] = Number(e.target.value);
+      const line = [...view.querySelectorAll('[data-wline]')].find((x) => x.dataset.wline === name);
+      if (line) line.innerHTML = whatIfLine(whatIfUsual(md, name), state.whatIf[name]);
+      $('whatif-result').innerHTML = whatIfResult(md);
+    };
   }
 
   function txRowHtml(t, sub) {
@@ -2771,6 +3126,7 @@
       b.onclick = () => {
         if (b.dataset.tab === 'budget') { state.budgetCat = null; state.chartFull = false; }
         if (b.dataset.tab === 'tx') state.txFrom = null;
+        if (b.dataset.tab === 'insights') { state.insPick = ''; state.insAll = false; }
         if (b.dataset.tab === 'connections') state.connBank = null;
         state.tab = b.dataset.tab;
         render();
@@ -2926,6 +3282,7 @@
       if (chip) { state.review.chosen = chip.dataset.chip; renderReview(); }
     };
     $('lock-btn').onclick = unlock;
+    bindInsights();
     bindPullToRefresh();
     bindTxSwipes();
     // Blur the screen in the app switcher, and ask for Face ID after 5 minutes away.

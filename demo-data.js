@@ -11,9 +11,9 @@
     ['Charity', 'Giving', 'Expense', 150],
     ['Paycheck', 'Income', 'Income', 0], ['Credit Card Payment', 'Transfers', 'Transfer', 0], ['Transfer', 'Transfers', 'Transfer', 0],
   ].map(([name, group, type, budget]) => {
-    // Same budget every month for the last 6 months, like Tiller's monthly columns.
+    // Same budget every month for the last 14 months, like Tiller's monthly columns.
     const budgets = {};
-    for (let back = 0; back < 6; back++) {
+    for (let back = 0; back < 14; back++) {
       const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - back);
       budgets[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`] = budget;
     }
@@ -49,7 +49,7 @@
   const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const today = new Date();
   const txns = [];
-  for (let back = 0; back < 75; back++) {
+  for (let back = 0; back < 400; back++) {
     const d = new Date(today); d.setDate(today.getDate() - back);
     const n = Math.floor(rand() * 3);
     for (let i = 0; i < n; i++) {
@@ -138,6 +138,17 @@
         hasNote: true, hasReviewed: true, hasAsk: true,
         goals: demoGoals, balAgo: { a2: { d: (() => { const d = new Date(); d.setDate(d.getDate() - 95); return key(d); })(), v: 16800 } },
         accounts, categories, txns, netWorthStart: 396324,
+        // Month-end net worth from January 2026, rising unevenly to today's balances.
+        netHistory: (() => {
+          const sum = (l) => Math.abs(accounts.filter((a) => a.liability === l).reduce((s, a) => s + a.balance, 0));
+          const out = [];
+          for (let d = new Date(2026, 0, 1), i = 0; d <= now; d = new Date(d.getFullYear(), d.getMonth() + 1, 1), i++) out.push({ month: key(d).slice(0, 7), i });
+          return out.map(({ month, i }) => {
+            const back = out.length - 1 - i;
+            const assets = sum(false) - back * 2100 + (back ? Math.sin(i * 1.7) * 2600 : 0), debts = sum(true) + back * 640;
+            return { month, assets, debts, net: assets - debts };
+          });
+        })(),
         alerts: [
           { when: serial(70), type: 'connection', title: 'No new Blue Cash transactions since the 1st', message: 'Blue Cash (American Express) is normally used often, but nothing new has arrived for 6 days. If you have used it since, open the Tiller Console and refresh this bank.', key: `quiet:Blue Cash:${key(now)}` },
           { when: serial(2), type: 'duplicate', title: 'Removed 1 duplicate transaction', message: 'Costco $84.12. Copies are saved on the Removed Duplicates tab.', key: 'dup:1' },

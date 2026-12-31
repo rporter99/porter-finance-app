@@ -58,6 +58,7 @@
     <main>
       <section id="view-home" class="view"></section>
       <section id="view-budget" class="view" hidden></section>
+      <section id="view-insights" class="view" hidden></section>
       <section id="view-tx" class="view" hidden>
         <div id="tx-hero"></div>
         <div class="tx-controls">
@@ -99,6 +100,10 @@
       <button data-tab="budget">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9h-9z M14 3.2V10h6.8A9 9 0 0 0 14 3.2z"/></svg>
         <span>Budget</span>
+      </button>
+      <button data-tab="insights">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13h3v7H5zM10.5 8h3v12h-3zM16 4h3v16h-3z"/></svg>
+        <span>Insights</span>
       </button>
       <button data-tab="tx">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
@@ -187,6 +192,7 @@
 
   <script src="config.js"></script>
   <script src="demo-data.js"></script>
+  <script src="insights.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

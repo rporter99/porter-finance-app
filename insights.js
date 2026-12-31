@@ -1,0 +1,295 @@
+// The math behind the Insights tab: plain data in, plain data out, no page access.
+// Dates are 'YYYY-MM-DD', months 'YYYY-MM', amounts are negative for charges.
+window.Insights = (() => {
+  'use strict';
+
+  const START = '2026-01';   // Insights never looks further back than this month
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const addMonths = (ym, n) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
+  const daysInMonth = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+  const dayNum = (key) => { const [y, m, d] = key.split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
+  const daysBetween = (a, b) => Math.round(dayNum(b) - dayNum(a));
+  const monthRange = (a, b) => { const out = []; for (let m = a; m <= b; m = addMonths(m, 1)) out.push(m); return out; };
+  const sum = (a) => a.reduce((s, v) => s + v, 0);
+  const mean = (a) => (a.length ? sum(a) / a.length : 0);
+  const median = (a) => {
+    if (!a.length) return 0;
+    const s = a.slice().sort((x, y) => x - y), i = Math.floor(s.length / 2);
+    return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2;
+  };
+
+  // Same rule as merchantKey in the sheet's automation script.
+  const merchantKey = (desc) => String(desc).toLowerCase().replace(/[#*]/g, ' ')
+    .split(/\s+/).filter((w) => w && !/\d/.test(w)).join(' ').replace(/[^a-z0-9&' ]/g, '').replace(/\s+/g, ' ').trim();
+
+  // Everything the screens share, worked out once per load.
+  // Only visible Expense and Income categories count, the same as the Budget screen.
+  function model(data, today) {
+    const cats = new Map(data.categories.map((c) => [c.name, c]));
+    const kind = (name) => {
+      const c = cats.get(name);
+      if (!c || c.hidden) return '';
+      return /expense/i.test(c.type) ? 'expense' : /income/i.test(c.type) ? 'income' : '';
+    };
+    const month = today.slice(0, 7);
+    let first = month;
+    for (const t of data.txns) if (t.date && t.date.slice(0, 7) < first) first = t.date.slice(0, 7);
+    if (data.historyFrom && data.historyFrom.slice(0, 7) > first) first = data.historyFrom.slice(0, 7);
+    if (first < START) first = START;
+    const months = monthRange(first, month);
+    const expenses = [], income = {}, byCat = new Map();
+    for (const t of data.txns) {
+      const m = t.date.slice(0, 7);
+      if (m < first || t.date > today) continue;
+      const k = kind(t.category);
+      if (k === 'income') income[m] = (income[m] || 0) + t.amount;
+      if (k !== 'expense') continue;
+      expenses.push(t);
+      if (!byCat.has(t.category)) byCat.set(t.category, {});
+      const row = byCat.get(t.category);
+      row[m] = (row[m] || 0) - t.amount;
+    }
+    return { data, today, month, months, done: months.slice(0, -1), cats, kind, expenses, income, byCat, bills: findBills(data.txns, today, kind, cats) };
+  }
+
+  const spentIn = (md, name, m) => (md.byCat.get(name) || {})[m] || 0;
+  const totalIn = (md, m) => { let s = 0; for (const row of md.byCat.values()) s += row[m] || 0; return s; };
+  const budgetOf = (md, name, m) => { const c = md.cats.get(name); return (c && c.budgets && c.budgets[m]) || 0; };
+  const expenseCats = (md) => [...md.cats.values()].filter((c) => !c.hidden && /expense/i.test(c.type));
+
+  // Merchants charging once or twice a month in at least 3 of the last 4 full months.
+  // Follows findRecurring in the automation script; only bills in an Expense category count here.
+  function findBills(txns, today, kind, cats) {
+    // An old or misspelled category still counts as a payment; only known transfers and income don't.
+    const other = (name) => { const c = cats.get(name); return !!c && !/expense/i.test(c.type); };
+    const month = today.slice(0, 7);
+    const byKey = new Map();
+    for (const t of txns) {
+      if (t.amount >= 0 || t.date > today || daysBetween(t.date, today) > 400) continue;
+      if (other(t.category)) continue;
+      const k = merchantKey(t.desc);
+      if (k.length < 3) continue;
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push(t);
+    }
+    const out = [];
+    byKey.forEach((list, key) => {
+      list.sort((a, b) => a.date.localeCompare(b.date));
+      const per = {};
+      for (const t of list) (per[t.date.slice(0, 7)] = per[t.date.slice(0, 7)] || []).push(t);
+      if (Object.values(per).some((l) => l.length > 2)) return;
+      const last4 = [1, 2, 3, 4].map((n) => addMonths(month, -n)).filter((m) => per[m]);
+      if (last4.length < 3) return;
+      const categorized = list.filter((t) => kind(t.category) === 'expense');
+      if (!categorized.length) return;
+      const recent = list.slice(-3);
+      out.push({
+        key, name: list[list.length - 1].desc, category: categorized[categorized.length - 1].category, list, per,
+        count: Math.max(1, Math.round(median(last4.slice(0, 3).map((m) => per[m].length)))),
+        day: median(recent.map((t) => Number(t.date.slice(8, 10)))),
+        amount: median(recent.map((t) => -t.amount)),
+      });
+    });
+    return out;
+  }
+
+  // A bill's expected dates in a month that no payment covers yet. A payment up to 12 days
+  // before the date counts, so a bill due on the 1st and paid on the 30th isn't expected twice.
+  function unpaidDates(b, month) {
+    const before = [1, 2].map((n) => addMonths(month, -n)).find((m) => b.per[m]);
+    if (!before) return [];
+    const at = (d) => `${month}-${pad(Math.min(Math.max(1, Math.round(d)), daysInMonth(month)))}`;
+    if (b.count === 1) {
+      const due = at(b.day);
+      return b.list.some((t) => t.date.startsWith(month) || (t.date < due && daysBetween(t.date, due) <= 12)) ? [] : [due];
+    }
+    const paid = (b.per[month] || []).length;
+    return b.per[before].slice(0, b.count).map((t) => at(Number(t.date.slice(8, 10)))).slice(paid);
+  }
+
+  // Bills still to come this month, those in the next two weeks of next month, and those paid.
+  function bills(md) {
+    const { month, today } = md;
+    const next = addMonths(month, 1);
+    const due = [], soon = [], paid = [];
+    for (const b of md.bills) {
+      // A bill that also skipped last month has probably been cancelled.
+      if (b.per[addMonths(month, -1)] || b.per[month]) {
+        for (const date of unpaidDates(b, month)) due.push({ ...b, date, late: daysBetween(date, today) > 5 });
+      }
+      for (const date of unpaidDates(b, next)) if (daysBetween(today, date) <= 14) soon.push({ ...b, date, late: false });
+      for (const t of b.per[month] || []) paid.push({ ...b, date: t.date, amount: -t.amount });
+    }
+    const order = (a, b) => a.date.localeCompare(b.date) || b.amount - a.amount;
+    return { due: due.sort(order), soon: soon.sort(order), paid: paid.sort(order) };
+  }
+
+  // Where this month's spending will end. Bills count at their usual amount. Everyday spending
+  // blends this month's pace with a usual month, trusting the pace more as the month goes on.
+  function forecast(md, isFixed) {
+    const { month, today } = md;
+    const dim = daysInMonth(month), day = Number(today.slice(8, 10)), part = day / dim;
+    const billKeys = new Set(md.bills.map((b) => b.key));
+    const list = bills(md);
+    const recent = md.done.slice(-6);
+    const everyday = new Map();   // category -> { month: [amounts] }, regular bills left out
+    for (const t of md.expenses) {
+      if (billKeys.has(merchantKey(t.desc))) continue;
+      const m = t.date.slice(0, 7);
+      if (!everyday.has(t.category)) everyday.set(t.category, {});
+      const row = everyday.get(t.category);
+      (row[m] = row[m] || []).push(-t.amount);
+    }
+    const rows = [];
+    for (const c of expenseCats(md)) {
+      const budget = budgetOf(md, c.name, month), spent = spentIn(md, c.name, month);
+      const billsLeft = sum(list.due.filter((b) => b.category === c.name).map((b) => b.amount));
+      let toCome = billsLeft, reserved = billsLeft;
+      if (isFixed(c.name)) {
+        // A fixed bill the merchant check can't see (a check, a changing name): expect the usual amount.
+        if (!billsLeft && Math.abs(spent) < 1 && day < dim) {
+          toCome = reserved = Math.max(0, median(recent.slice(-3).map((m) => spentIn(md, c.name, m))));
+        }
+      } else {
+        const row = everyday.get(c.name) || {};
+        const usual = Math.max(0, median(recent.map((m) => sum(row[m] || []))));
+        // A one-off purchase bigger than a usual month is counted once, not repeated at that pace.
+        const paced = Math.max(0, sum((row[month] || []).filter((v) => !recent.length || v <= Math.max(usual, 50))));
+        const pace = (paced / day) * (dim - day);
+        toCome += recent.length ? part * pace + (1 - part) * usual * (1 - part) : pace;
+      }
+      if (!budget && Math.abs(spent) < 0.01 && toCome < 0.5) continue;
+      rows.push({ name: c.name, budget, spent, reserved, projected: spent + toCome });
+    }
+    const total = (k) => sum(rows.map((r) => r[k]));
+    const cum = [];
+    let run = 0;
+    for (let d = 1; d <= day; d++) {
+      const key = `${month}-${pad(d)}`;
+      for (const t of md.expenses) if (t.date === key) run -= t.amount;
+      cum.push(run);
+    }
+    const budget = total('budget'), spent = total('spent'), reserved = total('reserved');
+    return { month, day, dim, rows, budget, spent, projected: total('projected'), reserved, safe: budget - spent - reserved, cum, bills: list };
+  }
+
+  // One month against another month, the average of recent months, or the budget.
+  // The current month is compared through the same day, so a half month isn't set against a full one.
+  function compare(md, month, against, by) {
+    const partial = month === md.month && Number(md.today.slice(8, 10)) < daysInMonth(month);
+    const through = partial && against !== 'budget' ? Number(md.today.slice(8, 10)) : 31;
+    let base = [];
+    if (against === 'last') base = [addMonths(month, -1)];
+    if (against === 'year') base = [addMonths(month, -12)];
+    if (against === 'avg') base = md.months.filter((m) => m < month).slice(-6);
+    base = base.filter((m) => md.months.includes(m));
+    const rows = new Map();
+    const row = (key, name) => { if (!rows.has(key)) rows.set(key, { key, name, now: 0, was: 0, at: '' }); return rows.get(key); };
+    for (const t of md.expenses) {
+      const m = t.date.slice(0, 7);
+      const isNow = m === month;
+      if (!isNow && !base.includes(m)) continue;
+      if (Number(t.date.slice(8, 10)) > through) continue;
+      const r = by === 'merchant' ? row(merchantKey(t.desc) || t.desc, t.desc) : row(t.category, t.category);
+      if (by === 'merchant' && t.date > r.at) { r.at = t.date; r.name = t.desc; }
+      if (isNow) r.now -= t.amount; else r.was -= t.amount / base.length;
+    }
+    if (against === 'budget') for (const c of expenseCats(md)) { const b = budgetOf(md, c.name, month); if (b) row(c.name, c.name).was = b; }
+    const list = [...rows.values()].map((r) => ({ ...r, diff: r.now - r.was })).filter((r) => Math.abs(r.now) >= 0.5 || Math.abs(r.was) >= 0.5)
+      .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+    return { rows: list, now: sum(list.map((r) => r.now)), was: sum(list.map((r) => r.was)), base, through: through < 31 ? through : 0,
+      ok: against === 'budget' || base.length > 0 };
+  }
+
+  // Up to 12 months for one category, one merchant, or all spending.
+  function trend(md, target) {
+    const months = md.months.slice(-12);
+    const mine = (t) => (target.merchant ? merchantKey(t.desc) === target.merchant : target.cat ? t.category === target.cat : true);
+    const txns = md.expenses.filter((t) => mine(t) && t.date.slice(0, 7) >= months[0]);
+    const spent = {};
+    for (const t of txns) spent[t.date.slice(0, 7)] = (spent[t.date.slice(0, 7)] || 0) - t.amount;
+    const points = months.map((m) => ({
+      month: m, spent: spent[m] || 0,
+      budget: target.merchant ? 0 : target.cat ? budgetOf(md, target.cat, m) : sum(expenseCats(md).map((c) => budgetOf(md, c.name, m))),
+    }));
+    // The month in progress isn't a full month, so it stays out of the averages until its last day.
+    const full = points.filter((p) => p.month < md.month || Number(md.today.slice(8, 10)) === daysInMonth(md.month));
+    const values = full.map((p) => p.spent);
+    const sorted = values.slice().sort((a, b) => a - b);
+    const fits = sorted.length >= 3 ? Math.ceil(Math.max(0, sorted[Math.ceil(sorted.length * 0.75) - 1]) / 10) * 10 : 0;
+    const merchants = new Map();
+    if (!target.merchant) {
+      for (const t of txns) {
+        const k = merchantKey(t.desc) || t.desc;
+        if (!merchants.has(k)) merchants.set(k, { key: k, name: t.desc, at: t.date, total: 0, count: 0 });
+        const r = merchants.get(k);
+        if (t.date > r.at) { r.at = t.date; r.name = t.desc; }
+        r.total -= t.amount; r.count++;
+      }
+    }
+    return {
+      points, txns, full: full.length, average: mean(values),
+      high: full.slice().sort((a, b) => b.spent - a.spent)[0] || null,
+      over: full.filter((p) => p.budget && p.spent >= p.budget + 10).length, budgeted: full.filter((p) => p.budget).length,
+      fits, covers: values.filter((v) => v <= fits).length,
+      merchants: [...merchants.values()].filter((r) => r.total > 0.5).sort((a, b) => b.total - a.total),
+    };
+  }
+
+  // A usual full month: the average of up to 12 finished months (averages keep yearly bills in).
+  function usual(md) {
+    const last = md.done.slice(-12);
+    return { months: last.length, spent: mean(last.map((m) => totalIn(md, m))), income: mean(last.map((m) => md.income[m] || 0)) };
+  }
+  const usualFor = (md, name) => mean(md.done.slice(-12).map((m) => spentIn(md, name, m)));
+
+  // A calendar year by month: finished months as they were, then this month's forecast and
+  // a usual month for each one after it.
+  function year(md, y, fc) {
+    const u = usual(md);
+    const lastDay = fc.day === fc.dim;
+    const points = monthRange(`${y}-01`, `${y}-12`).filter((m) => m >= md.months[0]).map((m) => {
+      if (m < md.month) return { month: m, income: md.income[m] || 0, spent: totalIn(md, m), est: false };
+      if (m === md.month) {
+        const got = md.income[m] || 0;
+        return { month: m, income: lastDay ? got : Math.max(got, u.income), spent: fc.projected, est: !lastDay };
+      }
+      return { month: m, income: u.income, spent: u.spent, est: true };
+    });
+    const income = sum(points.map((p) => p.income)), spent = sum(points.map((p) => p.spent));
+    const budgets = points.map((p) => sum(expenseCats(md).map((c) => budgetOf(md, c.name, p.month))));
+    return { points, income, spent, saved: income - spent, budget: sum(budgets), budgetMonths: budgets.filter(Boolean).length, estimated: points.some((p) => p.est) };
+  }
+
+  // Month-end assets and debts from Balance History rows [{ d, id, v }]. An account with no balance
+  // yet counts at its first known one, so connecting an account doesn't look like new money.
+  function netWorth(accounts, rows, today) {
+    const months = monthRange(START, today.slice(0, 7));
+    const shown = accounts.filter((a) => !a.hidden);
+    const best = new Map(shown.map((a) => [a.id, { by: {}, first: null }]));
+    let oldest = '';
+    for (const r of rows) {
+      const b = best.get(r.id);
+      if (!b || !r.d || r.d > today) continue;
+      if (!oldest || r.d < oldest) oldest = r.d;
+      const m = r.d.slice(0, 7) < START ? '' : r.d.slice(0, 7);
+      if (!b.by[m] || b.by[m].d < r.d) b.by[m] = r;
+      if (!b.first || r.d < b.first.d) b.first = r;
+    }
+    if (!oldest) return [];
+    const out = months.map((m) => ({ month: m, assets: 0, debts: 0 }));
+    for (const a of shown) {
+      const b = best.get(a.id);
+      let cur = b.by[''] || b.first;
+      months.forEach((m, i) => {
+        if (b.by[m]) cur = b.by[m];
+        const v = i === months.length - 1 || !cur ? a.balance : cur.v;
+        if (a.liability) out[i].debts += Math.abs(v); else out[i].assets += v;
+      });
+    }
+    return out.filter((p) => p.month >= oldest.slice(0, 7)).map((p) => ({ ...p, net: p.assets - p.debts }));
+  }
+
+  return { START, addMonths, daysInMonth, merchantKey, model, bills, forecast, compare, trend, usual, usualFor, year, netWorth, spentIn, budgetOf };
+})();
