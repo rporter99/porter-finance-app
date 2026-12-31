@@ -80,9 +80,11 @@ The budget columns for the new year were added on December 28 as a copy of the o
 
 **Recent alerts repeat or linger.** Repeats of one alert collapse to the newest; bill alerts disappear once the bill posts; quiet-account alerts disappear once new transactions arrive. Anything else can be swiped away. If one truly looks wrong, check its Key on the Alerts tab.
 
-**A real charge keeps being removed as a duplicate.** Type anything in its Note on Transactions. The re-import cleanup never removes a row with a note.
+**A real charge keeps being removed as a duplicate.** Type anything in its Note on Transactions. The re-import cleanup never removes a row with a note. (Before December 31, 2026 the script could also take a real repeat purchase on a second hourly run; make sure the sheet has the current script.)
 
 **"Automation is not finishing" alert.** Google cut off two or more hourly runs, so some checks were skipped. Extensions → Apps Script → Executions shows how long runs take; a normal one takes seconds.
+
+**The 7 AM checks came late.** If an hourly run is still busy at 7, the next hourly run does the morning checks and skips its own; the hour after that is back to normal.
 
 **The monthly email didn't arrive.** Check spam, then the addresses on Automation Settings. The script sends once per month, on the first morning run on or after the chosen day.
 

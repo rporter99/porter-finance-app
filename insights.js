@@ -131,6 +131,19 @@ window.Insights = (() => {
       const twin = typed.slice(0, i).find((o) => o.length === k.length && [...o].filter((ch, n) => ch !== k[n]).length === 1);
       if (twin && !to.has(k)) to.set(k, twin);
     });
+    // A cafe that bills as "Sunny Cafe" and "Sunny Coffee", or as "Sunny Cafe" and "Sunny Reno" (its city).
+    const CAFE = /(?:cafe|coffee|caffe)$/, bases = new Map();
+    keys.filter((k) => CAFE.test(k) && !to.has(k)).forEach((k) => {
+      const base = k.replace(CAFE, '');
+      if (base.length < 4 || cities.has(base)) return;
+      if (!bases.has(base)) bases.set(base, []);
+      bases.get(base).push(k);
+    });
+    bases.forEach((same, base) => {
+      const main = same.find((k) => names.get(k).includes("'")) || same[0];   // "Jo's" reads better than "Jos"
+      same.forEach((k) => { if (k !== main) to.set(k, main); });
+      keys.forEach((k) => { if (!same.includes(k) && !to.has(k) && k.startsWith(base) && cities.has(k.slice(base.length))) to.set(k, main); });
+    });
     const end = (k) => { const seen = new Set(); while (to.has(k) && !seen.has(k)) { seen.add(k); k = to.get(k); } return k; };
     const out = new Map();
     all.forEach((k, d) => { const e = end(k); out.set(d, { key: e, name: names.get(e) }); });
@@ -166,7 +179,8 @@ window.Insights = (() => {
     }
     const vendors = vendorIndex(expenses.map((t) => t.desc));
     const vendor = (desc) => vendors.get(desc) || { key: vendorKey(desc), name: vendorName(desc) };
-    return { vendor, data, today, month, months, done: months.slice(0, -1), cats, kind, expenses, income, byCat, bills: findBills(data.txns, today, kind, cats) };
+    const vendorNames = new Map([...vendors.values()].map((v) => [v.key, v.name]));
+    return { vendor, vendorNames, data, today, month, months, done: months.slice(0, -1), cats, kind, expenses, income, byCat, bills: findBills(data.txns, today, kind, cats) };
   }
 
   const spentIn = (md, name, m) => (md.byCat.get(name) || {})[m] || 0;
@@ -373,16 +387,29 @@ window.Insights = (() => {
     }
     // Every category in the span, so the list adds up to the total.
     const inSpan = at >= 0 ? [span] : months;
-    const categories = target.merchant || target.cat ? [] : [...md.byCat.keys()].map((name) => ({
-      name, total: sum(inSpan.map((m) => spentIn(md, name, m))), budget: sum(inSpan.map((m) => budgetOf(md, name, m))),
+    const inCat = (name) => (target.merchant ? -sum(txns.filter((t) => t.category === name).map((t) => t.amount)) : sum(inSpan.map((m) => spentIn(md, name, m))));
+    const categories = target.cat && !target.merchant ? [] : [...md.byCat.keys()].map((name) => ({
+      name, total: inCat(name), budget: target.merchant ? 0 : sum(inSpan.map((m) => budgetOf(md, name, m))),
     })).filter((r) => Math.abs(r.total) >= 0.5).sort((a, b) => b.total - a.total);
     return {
-      points, txns, name: target.merchant && charted.length ? md.vendor(charted[0].desc).name : '', total: -sum(txns.map((t) => t.amount)), full: full.length, average: mean(values),
+      points, txns, name: md.vendorNames.get(target.merchant) || '', count: txns.filter((t) => t.amount < 0).length, total: -sum(txns.map((t) => t.amount)), full: full.length, average: mean(values),
       high: full.slice().sort((a, b) => b.spent - a.spent)[0] || null,
       over: full.filter((p) => p.budget && p.spent >= p.budget + 10).length, budgeted: full.filter((p) => p.budget).length,
       categories,
       merchants: [...merchants.values()].filter((r) => r.total > 0.5).sort((a, b) => b.total - a.total),
     };
+  }
+
+  // Every vendor paid since START, the most money first.
+  function vendorList(md) {
+    const rows = new Map();
+    for (const t of md.expenses) {
+      const { key, name } = md.vendor(t.desc);
+      if (!rows.has(key)) rows.set(key, { key, name, total: 0, count: 0 });
+      const r = rows.get(key);
+      r.total -= t.amount; if (t.amount < 0) r.count++;
+    }
+    return [...rows.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
   }
 
   // A usual full month: the average of up to 12 finished months (averages keep yearly bills in).
@@ -439,5 +466,5 @@ window.Insights = (() => {
     return out.filter((p) => p.month >= oldest.slice(0, 7)).map((p) => ({ ...p, net: p.assets - p.debts }));
   }
 
-  return { START, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  return { START, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();

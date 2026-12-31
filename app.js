@@ -52,7 +52,7 @@
     insTarget: { cat: '' }, // Trends: { cat } or { merchant }; an empty cat means all spending
     insPick: '',         // month tapped in a chart
     insYear: '',         // year picked on Compare and Year; '' means this year
-    insAll: false,       // long list fully shown
+    insOpen: {},         // long lists shown in full: { compare, vendors, txns }
     insPaid: false,      // paid bills listed
     whatIf: {},          // category -> monthly amount being tried out, never saved
   };
@@ -138,6 +138,7 @@
     try {
       sessionStorage.setItem(UI_KEY, JSON.stringify({
         tab: state.tab, budgetMonth: state.budgetMonth, month: state.month, account: state.account, sort: state.sort,
+        insView: state.insView, insMonth: state.insMonth, insSpan: state.insSpan, insYear: state.insYear, insPeriod: state.insPeriod, insTarget: state.insTarget,
       }));
     } catch (_) { /* ignore */ }
   }
@@ -314,12 +315,13 @@
       if (copies.length < 2) continue;
       const cats = new Set(copies.map((t) => t.category).filter(Boolean));
       const notes = new Set(copies.map((t) => t.note || '').filter(Boolean));
-      const identical = cats.size <= 1 && notes.size <= 1 && copies.every((t) => same(t, copies[0]));
       const keep = copies.slice().sort((a, b) =>
         (b.category ? 1 : 0) - (a.category ? 1 : 0) ||
         (b.note ? 1 : 0) - (a.note ? 1 : 0) ||
         (a.added ?? Infinity) - (b.added ?? Infinity) ||
         b.row - a.row)[0];
+      // The kept copy must hold the note, or deleting the others would lose it.
+      const identical = cats.size <= 1 && notes.size <= 1 && (!notes.size || !!keep.note) && copies.every((t) => same(t, copies[0]));
       (identical ? safe : review).push({ id, keep, remove: copies.filter((t) => t !== keep), copies });
     }
     return { safe, review };
@@ -1187,8 +1189,8 @@
     const rate = ago ? (current - ago.v) / monthsAgo : null;
     let status = 'none';
     if (current >= g.target) status = 'done';
-    else if (rate !== null) status = rate >= needed ? 'pace' : 'behind';
-    return { a, current, monthsLeft, needed, status };
+    else if (monthsLeft && rate !== null) status = rate >= needed ? 'pace' : 'behind';
+    return { a, current, monthsLeft, remaining, needed, status };
   }
 
   function goalsHtml() {
@@ -1203,7 +1205,7 @@
       const st = goalStatus(g);
       const pct = Math.min(100, (st.current / g.target) * 100);
       const when = g.date ? `by ${monthLabel(g.date).replace(/ (\d{4})$/, ' $1')}` : '';
-      const note = st.status === 'done' ? 'Goal reached' : st.status === 'pace' ? 'on pace'
+      const note = st.status === 'done' ? 'Goal reached' : st.status === 'pace' ? 'on pace' : !st.monthsLeft ? `${fmt0(st.remaining)} to go`
         : `${fmt0(st.needed)}/mo needed`;
       h += `<button class="goal-row" data-goal="${g.row}"><span class="ic ic-piggy">${icon('piggy')}</span><div class="goal-body"><div class="budget-top"><span>${esc(g.name)}</span>
         <span>${fmt0(st.current)} <span class="of">of ${fmt0(g.target)}</span> <span class="chev">›</span></span></div>
@@ -1348,6 +1350,7 @@
       if (Math.abs(left) <= 1 || c.spent >= c.budget) return { cls: 'ok', bar: '', text: 'Paid' };
       return { cls: '', bar: '', text: c.spent > 0.005 ? `${fmt0(left)} left` : 'Not paid yet' };
     }
+    if (left <= -0.5) return { cls: 'warn', bar: 'warn', text: `${fmt0(-left)} over` };   // over, but by less than OVER_BY
     if (elapsed >= 1) return { cls: '', bar: '', text: `${fmt0(left)} under` };
     const ahead = c.spent > 5 && c.spent > c.budget * elapsed * 1.1;
     return ahead ? { cls: 'warn', bar: 'warn', text: `${fmt0(left)} left · ahead of pace` }
@@ -1718,14 +1721,14 @@
     if (!c.ok && yearly) return { hero, html: html + emptyHtml('chart', `No budget in ${month}`) };
     if (!c.ok) return { hero, html: html + emptyHtml('chart', `Nothing before ${monthOnly(month)}`, `Insights starts in ${monthLabel(md.months[0])}.`) };
     const max = Math.max(1, ...c.rows.map((r) => Math.abs(r.diff)));
-    const shown = state.insAll ? c.rows : c.rows.slice(0, 15);
-    html += '<div class="card">' + shown.map((r) => {
+    const shown = state.insOpen.compare ? c.rows : c.rows.slice(0, 15);
+    html += '<div class="card" data-list="compare">' + shown.map((r) => {
       const w = (Math.abs(r.diff) / max) * 50, more = r.diff > 0;
       return `<button class="budget-item" data-${by === 'merchant' ? 'merchant' : 'trend'}="${esc(r.key)}"><div class="budget-top"><span>${esc(r.name.trim())}</span><span>${signed(r.diff)}</span></div>
         <div class="diff"><i class="${more ? 'more' : 'less'}" style="width:${w.toFixed(1)}%"></i></div>
         <div class="pace">${fmt0(r.now)} against ${fmt0(r.was)}</div></button>`;
     }).join('') + (shown.length ? '' : emptyHtml('chart', 'No spending to compare')) + '</div>';
-    if (shown.length < c.rows.length) html += `<button class="show-more" data-insall>Show all ${c.rows.length}</button>`;
+    html += moreHtml('compare', c.rows.length, 15);
     if (yearly && against === 'budget') {
       const span = `${monthOnly(c.base[0])}${c.base.length > 1 ? ` to ${monthOnly(c.base[c.base.length - 1])}` : ''}`;
       if (c.toDate) html += `<div class="footnote">Spending so far against the budget for ${span}, including all of this month's budget.</div>`;
@@ -1734,6 +1737,9 @@
     if (against === 'budget' && month === md.month && insForecast().day < insForecast().dim) html += '<div class="footnote">The month isn\'t over: this is spending so far against the full month\'s budget.</div>';
     return { hero, html };
   }
+
+  // Under a long list: show all of it, or go back to the short one.
+  const moreHtml = (list, n, short) => (n <= short ? '' : `<button class="show-more" data-more="${list}" aria-expanded="${!!state.insOpen[list]}">${state.insOpen[list] ? 'Show less' : `Show all ${n}`}</button>`);
 
   // One picker for any month, any year, or the last 12 months. The arrows step by month or by year.
   function whenHtml(md, cur) {
@@ -1767,7 +1773,7 @@
     const mode = spans.includes(state.insSpan) ? state.insSpan : thisYear;
     const month = insMonthOf(md), one = mode === 'month';
     const t = INS.trend(md, target, one ? month : mode);
-    const name = target.merchant ? t.name || 'Merchant' : target.cat ? target.cat.trim() : 'All spending';
+    const name = target.merchant ? t.name || 'Vendor' : target.cat ? target.cat.trim() : 'All spending';
     const isOver = (p) => p.budget && p.spent >= p.budget + OVER_BY;
     const months = (n) => `${n} full month${n === 1 ? '' : 's'}`;
     const per = (v, label) => `${fmt0(v)} <span class="muted small" style="font-weight:400">${label}</span>`;
@@ -1783,10 +1789,11 @@
     } else {
       hero = insHero(esc(name), per(t.total, 'in the last 12 months'), [t.full ? `${fmt0(t.average)} a month` : '', overLine].filter(Boolean).join(' · ') || 'So far this month');
     }
-    const cats = [...md.byCat.keys()].sort((a, b) => a.localeCompare(b));
+    const cats = [...new Set([...md.byCat.keys(), ...(target.cat ? [target.cat] : [])])].sort((a, b) => a.localeCompare(b));
     let html = whenHtml(md, one ? month : mode);
-    html += target.merchant ? `<button class="back-btn" id="ins-unmerchant">‹ ${esc(target.cat ? target.cat.trim() : 'All spending')}</button>`
-      : `<select id="ins-cat" class="ins-select" aria-label="Category"><option value="">All spending</option>${cats.map((c) => `<option value="${esc(c)}"${c === target.cat ? ' selected' : ''}>${esc(c.trim())}</option>`).join('')}</select>`;
+    html += target.merchant ? `<button class="back-btn" id="ins-unmerchant">‹ ${esc(target.cat ? target.cat.trim() : 'All spending')}</button>` : '';
+    html += `<div class="ins-picks">${target.merchant ? '' : `<select id="ins-cat" class="ins-select" aria-label="Category"><option value="">All spending</option>${cats.map((c) => `<option value="${esc(c)}"${c === target.cat ? ' selected' : ''}>${esc(c.trim())}</option>`).join('')}</select>`}
+      <button class="ins-select" id="ins-vendor">${target.merchant ? 'Change vendor' : 'Pick a vendor'}</button></div>`;
     const budgets = t.points.filter((p) => p.budget), budget = budgets.reduce((s, p) => s + p.budget, 0);
     const shownBudget = cur ? cur.budget : budgets.length === t.points.length ? budget : 0;
     const spanName = cur ? monthLabel(sel) : mode || `Last ${t.points.length} months`;
@@ -1795,22 +1802,23 @@
         label: `${monthLabel(p.month)}: ${fmt0(p.spent)}${p.budget ? ` of ${fmt0(p.budget)} budget` : ''}` })), sel, `${name} by month`)}
       <div class="ins-pick"><b>${spanName}</b><span>${fmt0(cur ? cur.spent : t.total)}${shownBudget ? ` <span class="of">of ${fmt0(shownBudget)}</span>` : ''}</span></div>
       <div class="muted small">${one ? `Tap ${monthOnly(month)} again to see all of ${month.slice(0, 4)}.` : 'Tap a month to see just that month.'}</div></div>`;
-    if (t.categories.length) html += categoriesHtml(t, spanName);
+    if (target.merchant && t.count) html += `<div class="card ins-card"><div class="ins-stats">${statHtml('Purchases', String(t.count))}${statHtml('Average each', fmt(t.total / t.count))}</div></div>`;
+    if (t.categories.length > (target.merchant ? 1 : 0)) html += categoriesHtml(t, spanName);
     if (!one && t.full >= 3) {
       html += `<div class="card ins-card"><div class="ins-stats">${statHtml('Highest month', `${fmt0(t.high.spent)}`)}${statHtml('In', monthLabel(t.high.month).replace(/^(\w{3})\w*/, '$1'))}${statHtml('Average', fmt0(t.average))}</div></div>`;
     }
     if (t.merchants.length > 1) {
-      const list = state.insAll ? t.merchants : t.merchants.slice(0, 8);
-      html += `<div class="section-label"><span>Where it goes</span><span>${spanName}</span></div><div class="card">${list.map((r) => `<button class="row" data-merchant="${esc(r.key)}">
+      const list = state.insOpen.vendors ? t.merchants : t.merchants.slice(0, 8);
+      html += `<div class="section-label" data-list="vendors"><span>Where it goes</span><span>${spanName}</span></div><div class="card">${list.map((r) => `<button class="row" data-merchant="${esc(r.key)}">
         <div class="name"><div>${esc(r.name)}</div><div class="muted small">${r.count} time${r.count === 1 ? '' : 's'}${r.count ? ` · ${fmt0(r.total / r.count)} each` : ''}</div></div><div class="amt">${fmt0(r.total)} <span class="chev">›</span></div></button>`).join('')}</div>`;
-      if (list.length < t.merchants.length) html += `<button class="show-more" data-insall>Show all ${t.merchants.length}</button>`;
+      html += moreHtml('vendors', t.merchants.length, 8);
     }
     if (target.cat || target.merchant) {
       const txns = t.txns.slice().sort((a, b) => b.date.localeCompare(a.date) || a.row - b.row);
-      const list = state.insAll ? txns : txns.slice(0, 25);
-      html += `<div class="section-label"><span>${spanName}</span><span>${txns.length} transaction${txns.length === 1 ? '' : 's'}</span></div>`;
+      const list = state.insOpen.txns ? txns : txns.slice(0, 25);
+      html += `<div class="section-label" data-list="txns"><span>${spanName}</span><span>${txns.length} transaction${txns.length === 1 ? '' : 's'}</span></div>`;
       html += list.length ? `<div class="card">${list.map((x) => txRowHtml(x, dayLabel(x.date))).join('')}</div>` : emptyHtml('list', `Nothing in ${cur ? monthOnly(sel) : spanName}`);
-      if (list.length < txns.length) html += `<button class="show-more" data-insall>Show all ${txns.length}</button>`;
+      html += moreHtml('txns', txns.length, 25);
     }
     return { hero, html };
   }
@@ -1916,12 +1924,44 @@
     state.insSpan = span;
     state.insTarget = target;
     state.insPick = '';
-    state.insAll = false;
+    state.insOpen = {};
     renderInsights();
     window.scrollTo(0, 0);
   }
 
+  // ---- Vendor picker: search every vendor paid since Insights starts.
+  const vendorList = () => cached('vendors:' + insToday(), () => INS.vendorList(insModel()));
+  function openVendors() {
+    $('vendor-search').value = '';
+    renderVendors();
+    $('vendor-backdrop').hidden = false;
+    $('vendor-sheet').hidden = false;
+    $('vendor-list').scrollTop = 0;
+  }
+  function closeVendors() {
+    $('vendor-backdrop').hidden = true;
+    $('vendor-sheet').hidden = true;
+  }
+  const plain = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+  function renderVendors() {
+    const q = plain($('vendor-search').value);
+    const found = vendorList().filter((v) => !q || plain(v.name).includes(q));
+    const rows = found.slice(0, 60);
+    $('vendor-list').innerHTML = rows.length ? `<div class="cat-opts">${rows.map((v) => `<button class="cat-opt ${v.key === state.insTarget.merchant ? 'current' : ''}" data-vendor="${esc(v.key)}">
+      <span>${esc(v.name)}</span><span class="muted small">${fmt0(v.total)}</span></button>`).join('')}</div>${found.length > rows.length ? `<div class="footnote">${found.length - rows.length} more. Type a name to find them.</div>` : ''}`
+      : emptyHtml('search', 'No matching vendors');
+  }
+
   function bindInsights() {
+    $('vendor-cancel').onclick = closeVendors;
+    $('vendor-backdrop').onclick = closeVendors;
+    $('vendor-search').oninput = renderVendors;
+    $('vendor-list').onclick = (e) => {
+      const b = e.target.closest('[data-vendor]');
+      if (!b) return;
+      closeVendors();
+      openTrend({ merchant: b.dataset.vendor, cat: state.insTarget.cat || '' });
+    };
     const view = $('view-insights');
     const redraw = () => renderInsights();
     // From Compare, Trends opens on the period being compared. From Forecast, on its usual view.
@@ -1929,18 +1969,18 @@
     // Trends' picker: 'YYYY-MM', 'YYYY', or '' for the last 12 months.
     const setWhen = (v) => {
       if (v.length === 7) { state.insSpan = 'month'; state.insMonth = v; } else state.insSpan = v;
-      state.insAll = false;
+      state.insOpen = {};
       redraw();
     };
     view.onclick = (e) => {
       const hit = (sel) => e.target.closest(sel);
       let b;
-      if ((b = hit('[data-ins]'))) { state.insView = b.dataset.ins; state.insAll = false; state.insPick = ''; redraw(); window.scrollTo(0, 0); return; }
+      if ((b = hit('[data-ins]'))) { state.insView = b.dataset.ins; state.insOpen = {}; state.insPick = ''; redraw(); window.scrollTo(0, 0); return; }
       if ((b = hit('[data-when]'))) { setWhen(b.dataset.when); return; }
-      if ((b = hit('[data-period]'))) { state.insPeriod = b.dataset.period; state.insAll = false; redraw(); return; }
+      if ((b = hit('[data-period]'))) { state.insPeriod = b.dataset.period; state.insOpen = {}; redraw(); return; }
       if ((b = hit('[data-worth]'))) { state.insWorth = b.dataset.worth; state.insPick = ''; redraw(); return; }
-      if ((b = hit('[data-against]'))) { state.insAgainst = b.dataset.against; state.insAll = false; redraw(); return; }
-      if ((b = hit('[data-by]'))) { state.insBy = b.dataset.by; state.insAll = false; redraw(); return; }
+      if ((b = hit('[data-against]'))) { state.insAgainst = b.dataset.against; state.insOpen = {}; redraw(); return; }
+      if ((b = hit('[data-by]'))) { state.insBy = b.dataset.by; state.insOpen = {}; redraw(); return; }
       if ((b = hit('[data-imonth]'))) { if (b.dataset.imonth) { state.insMonth = b.dataset.imonth; redraw(); } return; }
       if ((b = hit('[data-iyear]'))) { if (b.dataset.iyear) { state.insYear = b.dataset.iyear; state.insPick = ''; redraw(); } return; }
       if ((b = hit('[data-pick]'))) {
@@ -1950,7 +1990,15 @@
         redraw();
         return;
       }
-      if (hit('[data-insall]')) { state.insAll = true; redraw(); return; }
+      if ((b = hit('[data-more]'))) {
+        const list = b.dataset.more;
+        state.insOpen[list] = !state.insOpen[list];
+        redraw();
+        // Closing a long list leaves you far below it, so go back to its top.
+        if (!state.insOpen[list]) view.querySelector(`[data-list="${list}"]`).scrollIntoView({ block: 'start' });
+        return;
+      }
+      if (hit('#ins-vendor')) { openVendors(); return; }
       if (hit('#ins-paid')) { state.insPaid = !state.insPaid; redraw(); return; }
       if (hit('#whatif-clear')) { state.whatIf = {}; redraw(); return; }
       if (hit('#ins-unmerchant')) { openTrend({ cat: state.insTarget.cat || '' }); return; }
@@ -2051,7 +2099,10 @@
   function loadOlderHistory() {
     state.fullHistory = true;
     toast('Loading older history…', 0);
-    loadData({ quiet: true }).then((r) => toast(r === 'ok' ? 'Older history loaded' : '', 2000));
+    loadData({ quiet: true }).then((r) => {
+      if (r === 'error' || r === 'auth') { state.fullHistory = false; render(); }   // offer it again
+      toast(r === 'ok' ? 'Older history loaded' : '', 2000);
+    });
   }
 
   // Small chips under the search box showing which filters are on; × clears one.
@@ -2081,6 +2132,7 @@
     state.account = key;
     state.txFrom = 'home';   // show a "‹ Accounts" button to get back in one tap
     state.month = '';
+    state.show = '';
     state.search = '';
     $('tx-search').value = '';
     $('search-clear').hidden = true;
@@ -2093,14 +2145,15 @@
 
   function filteredTx() {
     const q = state.search.trim().toLowerCase();
+    const amt = q.replace(/[$,]/g, '');   // "$1,234" finds 1234.00
     let list = state.data.txns.filter((t) => {
       if (state.account && acctKey(t.account, t.number) !== state.account) return false;
-      if (state.show === 'uncat' && t.category) return false;
+      if (state.show === 'uncat' && (t.category || t.reviewed)) return false;
       if (state.show === 'asked' && !t.ask) return false;
       if (state.month && !t.date.startsWith(state.month)) return false;
       if (!q) return true;
       return t.desc.toLowerCase().includes(q) || t.category.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q) ||
-        t.account.toLowerCase().includes(q) || (-t.amount).toFixed(2).includes(q);
+        t.account.toLowerCase().includes(q) || (!!amt && (-t.amount).toFixed(2).includes(amt));
     });
     list = list.slice().sort((a, b) =>
       state.sort === 'account'
@@ -2296,6 +2349,14 @@
       (rows.some((r) => r.includes('data-rule')) ? `<div class="footnote">Approving a rule adds it to your AutoCat tab and categorizes matching transactions that have no category.</div>` : '');
   }
 
+  // Reloads after a change, then shows what went wrong: a successful load clears the banner.
+  async function reloadThen(failed, soWhat, fallback) {
+    await loadData({ quiet: true });
+    if (!failed) return;
+    if (failed instanceof AuthError) showBanner(`Your sign-in expired, ${soWhat}.`, 'Sign in', () => startSignIn(false));
+    else showBanner(failed.message || fallback);
+  }
+
   async function fixCategoryNames() {
     if (state.fixing) return;
     const items = categoryIssues().fixable;
@@ -2303,16 +2364,15 @@
     if (!window.confirm(`Change ${items.length} transaction${items.length === 1 ? '' : 's'} to the exact category name${items.length === 1 ? '' : 's'} from your Categories tab?`)) return;
     state.fixing = true;
     renderConnections();
+    let failed = null;
     try {
       const n = await source.fixCategories(items.map(({ t, to }) => ({ id: t.id, row: t.row, from: t.category, to })));
       toast(`Fixed ${n} transaction${n === 1 ? '' : 's'}`, 3000);
     } catch (e) {
-      if (e instanceof AuthError) showBanner('Your sign-in expired, so nothing was changed.', 'Sign in', () => startSignIn(false));
-      else showBanner(e.message || "Couldn't fix the category names.");
-    } finally {
-      state.fixing = false;
-      await loadData({ quiet: true });
+      failed = e;
     }
+    state.fixing = false;
+    await reloadThen(failed, 'so nothing was changed', "Couldn't fix the category names.");
   }
 
   // Everything on the To do screen that needs a decision: banks that need a fix, cards that stopped
@@ -2417,7 +2477,7 @@
   function alertResolved(a) {
     const k = a.key || '';
     let m = /^late:(.+):(\d{4}-\d{2})$/.exec(k);
-    if (m) return state.data.txns.some((t) => t.date.startsWith(m[2]) && t.amount < 0 && merchant(t.desc) === m[1]);
+    if (m) return state.data.txns.some((t) => t.date >= `${m[2]}-01` && t.amount < 0 && merchant(t.desc) === m[1]);
     m = /^quiet:([^:]+):(\d{4}-\d{2}-\d{2})$/.exec(k);
     if (m) return state.data.txns.some((t) => (t.number === m[1] || t.account.trim() === m[1]) && t.date > m[2]);
     return false;
@@ -2479,6 +2539,7 @@
     };
     list.addEventListener('touchstart', (e) => {
       const r = e.target.closest('.tx');
+      if (!row) { mode = null; dx = 0; }   // a new touch: the last swipe no longer blocks taps
       if (!r || row) return;
       row = r; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; mode = null;
       const t = state.data.txns[Number(r.dataset.idx)];
@@ -2519,6 +2580,7 @@
 
   // Swipe-right on a transaction: same as "No category needed" in the review queue.
   async function markReviewed(t) {
+    t = currentTx(t);
     const fields = { Reviewed: localKey(new Date()) };
     if (t.ask) fields.Ask = '';
     try {
@@ -2558,6 +2620,7 @@
     if (!rule || state.ruleBusy != null) return;
     state.ruleBusy = i;
     renderConnections();
+    let failed = null;
     try {
       if (act === 'approve') {
         const n = await source.approveRule(rule, state.data.txns);
@@ -2567,12 +2630,10 @@
         toast('Suggestion dismissed');
       }
     } catch (e) {
-      if (e instanceof AuthError) showBanner('Your sign-in expired, so nothing was changed.', 'Sign in', () => startSignIn(false));
-      else showBanner(e.message || "Couldn't update the rule.");
-    } finally {
-      state.ruleBusy = null;
-      await loadData({ quiet: true });
+      failed = e;
     }
+    state.ruleBusy = null;
+    await reloadThen(failed, 'so the rule may not have been saved', "Couldn't update the rule.");
   }
 
   function renderBankDetail(name) {
@@ -2611,16 +2672,15 @@
     if (!ok) return;
     state.deleting = true;
     renderConnections();
+    let failed = null;
     try {
       const removed = await source.deleteDuplicates(dups.map((g) => g.id));
       toast(`Deleted ${removed} duplicate${removed === 1 ? '' : 's'}`, 3000);
     } catch (e) {
-      if (e instanceof AuthError) showBanner('Your sign-in expired, so nothing was deleted.', 'Sign in', () => startSignIn(false));
-      else showBanner(e.message || "Couldn't delete the duplicates.");
-    } finally {
-      state.deleting = false;
-      await loadData({ quiet: true });
+      failed = e;
     }
+    state.deleting = false;
+    await reloadThen(failed, 'so the duplicates may not have been deleted', "Couldn't delete the duplicates.");
   }
 
   // ---------- Pull to refresh ----------
@@ -2629,7 +2689,7 @@
     const ptr = $('ptr');
     let y0 = null, dy = 0;
     const blocked = () => $('app').hidden || !$('sheet').hidden || !$('review').hidden || !$('lock').hidden ||
-      !$('split-sheet').hidden || !$('goal-sheet').hidden || !$('manual-sheet').hidden;
+      !$('split-sheet').hidden || !$('goal-sheet').hidden || !$('manual-sheet').hidden || !$('vendor-sheet').hidden;
     document.addEventListener('touchstart', (e) => {
       if (window.scrollY > 0 || blocked() || state.loading) { y0 = null; return; }
       y0 = e.touches[0].clientY; dy = 0;
@@ -2680,7 +2740,7 @@
 
   function openReview() {
     const list = reviewQueue();
-    state.review = { list, i: 0, chosen: null, saving: false };
+    state.review = { list, i: 0, chosen: null, note: null, saving: false };   // note: what's typed, kept while the card redraws
     if (list.length) state.review.chosen = list[0].category || suggestCategories(list[0]).best || null;
     $('review').hidden = false;
     document.body.classList.add('no-scroll');
@@ -2722,7 +2782,7 @@
       <div class="section-label">Category</div>
       <div class="chips">${chips.map((c) => `<button class="chip ${c === r.chosen ? 'on' : ''}" data-chip="${esc(c)}">${esc(c.trim())}</button>`).join('')}
         <button class="chip more" id="rv-more">More…</button></div>
-      ${state.data.hasNote ? `<div class="section-label">Note</div><textarea id="rv-note" rows="2" placeholder="Add a note (optional)">${esc(t.note || '')}</textarea>` : ''}
+      ${state.data.hasNote ? `<div class="section-label">Note</div><textarea id="rv-note" rows="2" placeholder="Add a note (optional)">${esc(r.note ?? t.note ?? '')}</textarea>` : ''}
     </div>
     <div class="rv-btns"><button class="btn-soft" id="rv-skip">Skip</button>
       <button class="btn-primary" id="rv-save"${r.chosen && !r.saving ? '' : ' disabled'}>${r.saving ? 'Saving…' : t.ask ? 'Answered ✓' : 'Save ✓'}</button></div>
@@ -2734,6 +2794,7 @@
   function reviewNext() {
     const r = state.review;
     r.i++;
+    r.note = null;
     const nxt = r.list[r.i];
     r.chosen = nxt ? nxt.category || suggestCategories(nxt).best || null : null;
     renderReview();
@@ -2747,11 +2808,13 @@
 
   async function reviewSave(withCategory) {
     const r = state.review;
-    const t = r && r.list[r.i];
+    let t = r && r.list[r.i];
     if (!t || r.saving || (withCategory && !r.chosen)) return;
-    const note = state.data.hasNote ? ($('rv-note')?.value || '').trim() : t.note;
+    t = r.list[r.i] = currentTx(t);
+    const chosen = r.chosen;
+    const note = state.data.hasNote ? (r.note ?? t.note ?? '').trim() : t.note;
     const fields = {};
-    if (withCategory && r.chosen !== t.category) fields.Category = r.chosen;
+    if (withCategory && chosen !== t.category) fields.Category = chosen;
     if (t.ask) fields.Ask = '';
     if (state.data.hasReviewed) fields.Reviewed = localKey(new Date());
     if (state.data.hasNote && note !== (t.note || '')) fields.Note = note;
@@ -2759,15 +2822,16 @@
     renderReview();
     try {
       await source.setFields(t, fields);
-      if (withCategory) t.category = r.chosen;
+      if (withCategory) t.category = chosen;
       t.ask = false;
       if ('Note' in fields) t.note = note;
       t.reviewed = true;
+      dataChanged();
       r.saving = false;
-      reviewNext();
+      if (state.review === r) reviewNext(); else render();   // closed with Done while saving
     } catch (e) {
       r.saving = false;
-      renderReview();
+      if (state.review === r) renderReview();
       toast(e instanceof AuthError ? 'Your sign-in expired, so that wasn’t saved.' : (e.message || "Couldn't save."), 4000);
     }
   }
@@ -2785,6 +2849,7 @@
     el.addEventListener('touchend', () => {
       el.style.transition = 'transform 0.2s';
       el.style.transform = '';
+      if (!state.review) return;
       if (dx > 90 && state.review.chosen) reviewSave(true);
       else if (dx < -90 && !state.review.saving) reviewNext();
       x0 = null;
@@ -3041,6 +3106,14 @@
     updateSplit();
   }
 
+  // A refresh while a panel is open swaps in new transactions; this finds the current copy of one.
+  function currentTx(t) {
+    const all = state.data.txns;
+    if (all[t.idx] === t) return t;
+    const same = t.id ? all.filter((x) => x.id === t.id) : all.filter((x) => x.row === t.row && x.desc === t.desc && x.amount === t.amount);
+    return same.find((x) => x.row === t.row) || same[0] || t;
+  }
+
   // What the panel would change on the sheet: { Note, Ask } entries that differ from now.
   function panelChanges(t) {
     const fields = {};
@@ -3064,6 +3137,7 @@
   // Saves the panel's note and Ask changes, plus a category if one was chosen.
   async function savePanel(t, fields) {
     if (!Object.keys(fields).length) return;
+    t = currentTx(t);
     const before = { note: t.note, ask: t.ask, category: t.category };
     if ('Note' in fields) t.note = fields.Note;
     if ('Ask' in fields) t.ask = !!fields.Ask;
@@ -3076,6 +3150,7 @@
       toast('Category' in fields ? `Changed to ${fields.Category}` : 'Ask' in fields ? (t.ask ? 'Question saved' : 'Question removed') : (t.note ? 'Note saved' : 'Note removed'));
     } catch (e) {
       Object.assign(t, before);
+      dataChanged();
       render();
       if (e instanceof AuthError) {
         toast('');
@@ -3220,7 +3295,7 @@
       b.onclick = () => {
         if (b.dataset.tab === 'budget') { state.budgetCat = null; state.chartFull = false; }
         if (b.dataset.tab === 'tx') state.txFrom = null;
-        if (b.dataset.tab === 'insights') { state.insPick = ''; state.insAll = false; }
+        if (b.dataset.tab === 'insights') { state.insPick = ''; state.insOpen = {}; }
         if (b.dataset.tab === 'connections') state.connBank = null;
         state.tab = b.dataset.tab;
         render();
@@ -3359,7 +3434,12 @@
       }
       // Tapping the count lists just those transactions for that month.
       if (e.target.closest('#uncat-show')) {
+        // The count covers every account, so the list has to as well.
         state.show = 'uncat';
+        state.account = state.search = '';
+        state.txFrom = null;
+        $('tx-search').value = '';
+        $('search-clear').hidden = true;
         if (!state.month) state.month = thisMonth();
         state.limit = PAGE_SIZE;
         fillFilters();
@@ -3375,6 +3455,7 @@
       const chip = e.target.closest('[data-chip]');
       if (chip) { state.review.chosen = chip.dataset.chip; renderReview(); }
     };
+    $('review').oninput = (e) => { if (e.target.id === 'rv-note' && state.review) state.review.note = e.target.value; };
     $('lock-btn').onclick = unlock;
     bindInsights();
     bindPullToRefresh();

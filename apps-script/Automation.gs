@@ -92,7 +92,8 @@ function setup() {
   // Start the "new charges" watermark now, so existing history doesn't trigger alerts.
   const ctx = loadContext_();
   const props = PropertiesService.getScriptProperties();
-  props.setProperty('watermark', String(maxAdded_(ctx.txns)));
+  // Running setup again keeps a recent watermark, so charges since the last run still alert.
+  if (Date.now() - Number(props.getProperty('watermark') || 0) > 3 * 86400000) props.setProperty('watermark', String(maxAdded_(ctx.txns)));
   if (!props.getProperty('summarySent')) props.setProperty('summarySent', addMonths(ctx.today.slice(0, 7), -1));
   Logger.log('Automation is on. Runs every hour, plus every morning at 7.');
 }
@@ -155,6 +156,7 @@ function runHourly() {
   if (!lock.tryLock(30000)) return;
   runStart_ = Date.now();
   try {
+    if (PropertiesService.getScriptProperties().getProperty('dailyWaiting')) { dailyChecks_(); return; }
     safely_('Run time', () => checkLastRunFinished_());
     let ctx = loadContext_();
     // Cleanup changes the sheet, so reload only when rows were removed.
@@ -186,24 +188,30 @@ function checkLastRunFinished_() {
 
 function runDaily() {
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(30000)) return;
+  // An hourly run is busy (a big cleanup): the next hourly run does the morning checks instead.
+  if (!lock.tryLock(30000)) { PropertiesService.getScriptProperties().setProperty('dailyWaiting', 'yes'); return; }
   runStart_ = Date.now();
   try {
-    if (new Date().getDay() === 1) safely_('Removed Duplicates tidy-up', () => tidyRemovedLog());
-    safely_('Backup', () => backupSpreadsheet_());
-    const ctx = loadContext_();
-    const day = Number(ctx.today.slice(8, 10));
-    const monday = new Date().getDay() === 1;
-    safely_('Bills', () => checkBills_(ctx));
-    if (listNumbers_(ctx.settings['Budget pacing days']).includes(day)) safely_('Budget pacing', () => checkPacing_(ctx));
-    if (monday) safely_('Rule suggestions', () => refreshRuleSuggestions_(ctx));
-    if (monday) safely_('Reimbursements', () => checkReimbursements_(ctx));
-    if (day === 1 && ['01', '04', '07', '10'].includes(ctx.today.slice(5, 7))) safely_('Manual accounts', () => remindManualAccounts_(ctx));
-    if (ctx.today.slice(5) >= '12-28') safely_('Next year\'s budget', () => createNextYearBudget_(ctx));
-    safely_('Monthly summary', () => checkMonthlySummary_(ctx));
+    dailyChecks_();
   } finally {
     lock.releaseLock();
   }
+}
+
+function dailyChecks_() {
+  PropertiesService.getScriptProperties().deleteProperty('dailyWaiting');
+  if (new Date().getDay() === 1) safely_('Removed Duplicates tidy-up', () => tidyRemovedLog());
+  safely_('Backup', () => backupSpreadsheet_());
+  const ctx = loadContext_();
+  const day = Number(ctx.today.slice(8, 10));
+  const monday = new Date().getDay() === 1;
+  safely_('Bills', () => checkBills_(ctx));
+  if (listNumbers_(ctx.settings['Budget pacing days']).includes(day)) safely_('Budget pacing', () => checkPacing_(ctx));
+  if (monday) safely_('Rule suggestions', () => refreshRuleSuggestions_(ctx));
+  if (monday) safely_('Reimbursements', () => checkReimbursements_(ctx));
+  if (day === 1 && ['01', '04', '07', '10'].includes(ctx.today.slice(5, 7))) safely_('Manual accounts', () => remindManualAccounts_(ctx));
+  if (ctx.today.slice(5) >= '12-28') safely_('Next year\'s budget', () => createNextYearBudget_(ctx));
+  safely_('Monthly summary', () => checkMonthlySummary_(ctx));
 }
 
 function safely_(name, fn) {
@@ -211,7 +219,11 @@ function safely_(name, fn) {
     return fn();
   } catch (e) {
     console.error(name + ': ' + (e && e.stack || e));
-    notify_('error:' + name + ':' + todayKey_(), 'error', 'Automation problem: ' + name, String(e && e.message || e));
+    try {
+      notify_('error:' + name + ':' + todayKey_(), 'error', 'Automation problem: ' + name, String(e && e.message || e));
+    } catch (e2) {
+      console.error('Could not send that alert: ' + e2);   // the checks after this one still run
+    }
   }
 }
 
@@ -320,7 +332,9 @@ function tidyRemovedLog() {
 }
 
 function checkReimports_(ctx) {
-  const found = findReimports(ctx.txns, 3);
+  let found = findReimports(ctx.txns, 3);
+  // Copies removed on earlier runs count toward the limit, or a genuine repeat purchase would be next.
+  if (found.length) found = findReimports(ctx.txns, 3, removedRows_(ctx), (ms) => Utilities.formatDate(new Date(ms), ctx.tz, 'yyyy-MM-dd'));
   if (!found.length) return 0;
   const total = found.reduce((s, t) => s + t.amount, 0);
   const span = found.map((t) => t.date).sort();
@@ -342,6 +356,14 @@ function checkReimports_(ctx) {
   return removed;
 }
 
+/** What "Removed Duplicates" says was already removed, leaving out copies whose ID is still on Transactions. */
+function removedRows_(ctx) {
+  const log = ctx.ss.getSheetByName(TAB.removed);
+  if (!log || log.getLastRow() < 2) return [];
+  const here = new Set(ctx.txns.map((t) => t.id));
+  return parseRemoved(log.getRange(1, 1, log.getLastRow(), log.getLastColumn()).getDisplayValues()).filter((t) => !here.has(t.id));
+}
+
 function checkNearDuplicates_(ctx) {
   const min = num_(ctx.settings['Double charge minimum ($)'], 20);
   findNearDuplicates(ctx.txns, ctx.today, min).forEach((p) => {
@@ -358,7 +380,7 @@ function checkConnections_(ctx) {
       : `${names} stopped updating`;
     const which = b.stale.length === b.total ? `Every ${b.name} account shown on Balances` : `Only ${names} at ${b.name}; the other accounts there are fine`;
     notify_('conn:' + b.name, 'connection', title,
-      `${which}. Last update ${b.days} days ago. Open the Tiller Console to refresh or fix it.`, { repeatDays: 3 });
+      `${which}. ${b.days >= 9999 ? 'It has never updated' : `Last update ${b.days} days ago`}. Open the Tiller Console to refresh or fix it.`, { repeatDays: 3 });
   });
 }
 
@@ -395,7 +417,7 @@ function checkNewCharges_(ctx) {
     large: num_(ctx.settings['Large charge alert ($)'], 500),
     newMin: num_(ctx.settings['New merchant alert minimum ($)'], 100),
     catTypes: ctx.catTypes,
-    recurring: new Set(findRecurring(ctx.txns, ctx.today, ctx.catTypes).map((r) => r.key)),
+    recurring: new Map(findRecurring(ctx.txns, ctx.today, ctx.catTypes).map((r) => [r.key, usualAmount(r.amounts)])),
   });
   found.large.forEach((t) => notify_('large:' + t.id, 'large-charge', `Large charge: ${money_(t.amount)}`,
     `${t.desc} on ${day_(t.date)} (${t.account.trim()}).`));
@@ -422,10 +444,9 @@ function checkLowBalances_(ctx) {
 }
 
 function checkBills_(ctx) {
-  const month = ctx.today.slice(0, 7);
   billAlerts(ctx.txns, ctx.today, ctx.catTypes).forEach((a) => {
     if (a.kind === 'late') {
-      notify_('late:' + a.bill.key + ':' + month, 'bill', `${a.bill.name} hasn't posted yet`,
+      notify_('late:' + a.bill.key + ':' + a.month, 'bill', `${a.bill.name} hasn't posted yet`,
         `It usually posts around the ${ordinal_(a.bill.day)} (last time ${money_(a.bill.lastAmount)}). ` +
         'Check that it was paid, or refresh the account in Tiller.');
     } else if (a.kind === 'price') {
@@ -513,7 +534,7 @@ function checkMonthlySummary_(ctx) {
   const month = addMonths(ctx.today.slice(0, 7), -1);
   const sent = props.getProperty('summarySent');
   if (!sent) { props.setProperty('summarySent', month); return; }
-  if (sent >= month || Number(ctx.today.slice(8, 10)) < num_(ctx.settings['Monthly summary day'], 3)) return;
+  if (sent >= month || Number(ctx.today.slice(8, 10)) < Math.min(num_(ctx.settings['Monthly summary day'], 3), daysInMonth(ctx.today.slice(0, 7)))) return;
   sendSummary_(ctx, month, to, false);
   props.setProperty('summarySent', month);
 }
@@ -601,14 +622,18 @@ function notify_(key, type, title, message, opts) {
   let sent = false;
   if (token && users.length) {
     users.forEach((user) => {
-      const res = UrlFetchApp.fetch('https://api.pushover.net/1/messages.json', {
-        method: 'post', muteHttpExceptions: true,
-        payload: {
-          token, user, title: 'Finances: ' + title, message: message.slice(0, 1000),
-          url: APP_URL, url_title: 'Open Finances', priority: quiet ? '-1' : '0',
-        },
-      });
-      sent = sent || res.getResponseCode() === 200;
+      try {
+        const res = UrlFetchApp.fetch('https://api.pushover.net/1/messages.json', {
+          method: 'post', muteHttpExceptions: true,
+          payload: {
+            token, user, title: 'Finances: ' + title, message: message.slice(0, 1000),
+            url: APP_URL, url_title: 'Open Finances', priority: quiet ? '-1' : '0',
+          },
+        });
+        sent = sent || res.getResponseCode() === 200;
+      } catch (e) {
+        console.error('Pushover: ' + e);   // no connection: the email below goes out instead
+      }
     });
   }
   if (!sent || yes_(settings['Also email alerts'])) {
@@ -803,7 +828,8 @@ function ensureTab_(name, header) {
 
 const money_ = (n) => (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const yes_ = (v) => /^(yes|y|true|on)$/i.test(String(v).trim());
-const num_ = (v, d) => (isFinite(Number(v)) && String(v).trim() !== '' ? Number(v) : d);
+/** A setting as a number; "$2,500" is 2500. */
+const num_ = (v, d) => { const s = String(v == null ? '' : v).replace(/[$,\s]/g, ''); return s !== '' && isFinite(Number(s)) ? Number(s) : d; };
 const ignoreList_ = (v) => String(v || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const listNumbers_ = (v) => String(v).split(/[^\d]+/).filter(Boolean).map(Number);
 const todayKey_ = () => Utilities.formatDate(new Date(), SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
@@ -850,15 +876,46 @@ function findDuplicates(txns) {
     if (copies.length < 2) return;
     const cats = new Set(copies.map((t) => t.category).filter(Boolean));
     const notes = new Set(copies.map((t) => t.note || '').filter(Boolean));
-    const identical = cats.size <= 1 && notes.size <= 1 && copies.every((t) => same(t, copies[0]));
     const keep = copies.slice().sort((a, b) =>
       (b.category ? 1 : 0) - (a.category ? 1 : 0) ||
       (b.note ? 1 : 0) - (a.note ? 1 : 0) ||
       ((a.added == null ? Infinity : a.added) - (b.added == null ? Infinity : b.added)) ||
       b.row - a.row)[0];
+    // The kept copy must hold the note, or deleting the others would lose it.
+    const identical = cats.size <= 1 && notes.size <= 1 && (!notes.size || !!keep.note) && copies.every((t) => same(t, copies[0]));
     (identical ? safe : review).push({ id, keep, remove: copies.filter((t) => t !== keep), copies });
   });
   return { safe, review };
+}
+
+const sameKey = (t) => [t.date, t.amount.toFixed(2), t.number || t.account, t.desc, t.fullDesc].join('\u0001');
+
+/** Keeps the copies that, with those already removed from the same arrival day, stay within the number of originals. */
+function withinLimit(copies, originals, removed, dayOf) {
+  if (!removed.length || !dayOf) return copies;
+  const used = {};
+  removed.forEach((r) => { used[r.addedDay] = (used[r.addedDay] || 0) + 1; });
+  return copies.filter((t) => { const d = dayOf(t.added); used[d] = (used[d] || 0) + 1; return used[d] <= originals; });
+}
+
+/** Rows of "Removed Duplicates" as shown in the sheet (heading first) -> transactions. */
+function parseRemoved(rows) {
+  const at = (n) => rows[0].indexOf(n);
+  const c = { id: at('Transaction ID'), date: at('Date'), desc: at('Description'), full: at('Full Description'), amount: at('Amount'),
+    account: at('Account'), number: at('Account #'), added: at('Date Added') };
+  const day = (v) => {
+    const s = String(v || '');
+    let m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    m = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(s);
+    return m ? `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : '';
+  };
+  const get = (r, i) => (i < 0 ? '' : String(r[i] || ''));
+  return rows.slice(1).map((r) => {
+    const v = get(r, c.amount), n = Number(v.replace(/[^\d.]/g, ''));
+    return { id: get(r, c.id), date: day(get(r, c.date)), desc: get(r, c.desc), fullDesc: get(r, c.full), amount: /[-−(]/.test(v) ? -n : n,
+      account: get(r, c.account), number: get(r, c.number), addedDay: day(get(r, c.added)) };
+  }).filter((t) => t.date && isFinite(t.amount));
 }
 
 /**
@@ -867,30 +924,33 @@ function findDuplicates(txns) {
  * description and full description, all with different IDs), copies that arrived a day
  * or more after the first copy, for a transaction already at least minAgeDays old when
  * they arrived, are re-imports. Never more are flagged than there were originals, so
- * genuine repeat purchases survive; copies carrying a note are left alone.
+ * genuine repeat purchases survive; copies carrying a note are left alone, and so is the only
+ * copy with a category. `removed` holds copies deleted on earlier runs (see parseRemoved): those
+ * that arrived on the same day (dayOf turns a time into a day) use up the same limit.
  */
-function findReimports(txns, minAgeDays) {
+function findReimports(txns, minAgeDays, removed, dayOf) {
   const DAY = 86400000;
   const groups = new Map();
   txns.forEach((t) => {
     if (!t.id || t.added == null) return;
-    const k = [t.date, t.amount.toFixed(2), t.number || t.account, t.desc, t.fullDesc].join('\u0001');
+    const k = sameKey(t);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
   });
   const out = [];
-  groups.forEach((list) => {
+  groups.forEach((list, k) => {
     if (list.length < 2 || new Set(list.map((t) => t.id)).size !== list.length) return;   // same-ID copies are handled elsewhere
     list.sort((a, b) => a.added - b.added);
     const first = list[0].added;
     const originals = list.filter((t) => t.added - first < DAY);
     const p = list[0].date.split('-').map(Number);
     const txDay = Date.UTC(p[0], p[1] - 1, p[2]);
-    const later = list.filter((t) => t.added - first >= DAY && (t.added - txDay) / DAY >= minAgeDays && !t.note);
+    const later = list.filter((t) => t.added - first >= DAY && (t.added - txDay) / DAY >= minAgeDays && !t.note &&
+      (!t.category || originals.some((o) => o.category)));
     const n = Math.min(later.length, originals.length);
-    out.push(...later.slice(later.length - n));
+    out.push(...withinLimit(later.slice(later.length - n), originals.length, (removed || []).filter((r) => sameKey(r) === k), dayOf));
   });
-  return out.concat(findRewordedRefunds(txns, new Set(out)));
+  return out.concat(findRewordedRefunds(txns, new Set(out), removed, dayOf));
 }
 
 /**
@@ -899,26 +959,28 @@ function findReimports(txns, minAgeDays) {
  * money coming in, only copies that arrived a day or more after the first one and two weeks or
  * more after the refund, never more than there were originals, and never a row with a note.
  */
-function findRewordedRefunds(txns, skip) {
+function findRewordedRefunds(txns, skip, removed, dayOf) {
   const DAY = 86400000;
+  const startOf = (t) => (t.fullDesc || t.desc).toLowerCase().replace(/[^a-z]/g, '').slice(0, 5);
+  const refundKey = (t) => [t.date, t.amount.toFixed(2), t.number || t.account, startOf(t)].join('\u0001');
   const groups = new Map();
   txns.forEach((t) => {
     if (!t.id || t.added == null || t.amount <= 0 || skip.has(t) || t.id.indexOf('split:') === 0) return;
-    const start = (t.fullDesc || t.desc).toLowerCase().replace(/[^a-z]/g, '').slice(0, 5);
-    if (start.length < 5) return;
-    const k = [t.date, t.amount.toFixed(2), t.number || t.account, start].join('\u0001');
+    if (startOf(t).length < 5) return;
+    const k = refundKey(t);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
   });
   const out = [];
-  groups.forEach((list) => {
+  groups.forEach((list, k) => {
     if (list.length < 2 || new Set(list.map((t) => t.id)).size !== list.length) return;
     list.sort((a, b) => a.added - b.added);
     const first = list[0].added;
     const originals = list.filter((t) => t.added - first < DAY);
     const texts = new Set(originals.map((t) => t.fullDesc));
-    const later = list.filter((t) => t.added - first >= DAY && t.added / DAY - dayNum(t.date) >= 14 && !t.note && !texts.has(t.fullDesc));
-    out.push(...later.slice(Math.max(0, later.length - originals.length)));
+    const later = list.filter((t) => t.added - first >= DAY && t.added / DAY - dayNum(t.date) >= 14 && !t.note && !texts.has(t.fullDesc) &&
+      (!t.category || originals.some((o) => o.category)));
+    out.push(...withinLimit(later.slice(Math.max(0, later.length - originals.length)), originals.length, (removed || []).filter((r) => refundKey(r) === k), dayOf));
   });
   return out;
 }
@@ -1057,7 +1119,7 @@ function findRecurring(txns, today, catTypes) {
     const recentDays = list.slice(-3).map((t) => Number(t.date.slice(8, 10))).sort((a, b) => a - b);
     const bill = {
       key: k, name: last.desc, account: last.account, lastAmount: last.amount, lastId: last.id, lastDate: last.date,
-      day: recentDays[Math.floor(recentDays.length / 2)], amounts: list.map((t) => t.amount),
+      day: recentDays[Math.floor(recentDays.length / 2)], amounts: list.map((t) => t.amount), dates: list.map((t) => t.date),
       months: perMonth.size, firstDate: list[0].date, perMonth,
     };
     if (hits >= 3) out.push(Object.assign(bill, { established: true }));
@@ -1071,15 +1133,17 @@ function findRecurring(txns, today, catTypes) {
 /** Late bills, price changes on fixed-price bills, and new subscriptions. */
 function billAlerts(txns, today, catTypes) {
   const thisMonth = today.slice(0, 7);
-  const dayToday = Number(today.slice(8, 10));
   const alerts = [];
   findRecurring(txns, today, catTypes).forEach((b) => {
     if (b.established) {
-      const paidThisMonth = b.perMonth.has(thisMonth);
-      const activeLastMonth = b.perMonth.has(addMonths(thisMonth, -1));
-      if (!paidThisMonth && activeLastMonth && b.day + 5 < dayToday && b.day + 5 <= daysInMonth(thisMonth)) {
-        alerts.push({ kind: 'late', bill: b });
-      }
+      // Late: 6+ days past its usual date, not paid in that month or up to 12 days early, and paid the
+      // month before. Last month counts for 15 days, so a bill due on the 28th is caught in the new month.
+      [addMonths(thisMonth, -1), thisMonth].forEach((m) => {
+        const due = `${m}-${String(Math.min(b.day, daysInMonth(m))).padStart(2, '0')}`;
+        const past = daysBetween(due, today);
+        const paid = b.dates.some((d) => d >= m + '-01' || (d < due && daysBetween(d, due) <= 12));
+        if (past >= 6 && (m === thisMonth || past <= 15) && !paid && b.perMonth.has(addMonths(m, -1))) alerts.push({ kind: 'late', bill: b, month: m });
+      });
       const a = b.amounts;
       if (a.length >= 4 && daysBetween(b.lastDate, today) <= 10) {
         const prev = a.slice(-4, -1);
@@ -1095,6 +1159,12 @@ function billAlerts(txns, today, catTypes) {
     }
   });
   return alerts;
+}
+
+/** The middle amount of a bill's charges before the newest one. */
+function usualAmount(amounts) {
+  const a = (amounts.length > 1 ? amounts.slice(0, -1) : amounts).map(Math.abs).sort((x, y) => x - y);
+  return a[Math.floor(a.length / 2)];
 }
 
 /** New charges since the watermark: large ones, and first-ever merchants. */
@@ -1114,7 +1184,8 @@ function newChargeAlerts(txns, watermark, opts) {
     const k = merchantKey(t.desc);
     const known = seenBefore.has(k);
     seenBefore.add(k);
-    if (opts.recurring.has(k)) return;                  // regular bills are expected
+    // Regular bills are expected, unless this one is far above its usual amount.
+    if (opts.recurring.has(k) && Math.abs(t.amount) <= opts.recurring.get(k) * 1.5) return;
     if (Math.abs(t.amount) >= opts.large) large.push(t);
     else if (Math.abs(t.amount) >= opts.newMin && k && !known) newMerchant.push(t);
   });
@@ -1154,15 +1225,21 @@ function reimbursementsOutstanding(txns, expenseCat, reimbCat, today, waitDays) 
   const norm = (s) => String(s || '').trim().toLowerCase();
   const exp = norm(expenseCat), reimb = norm(reimbCat);
   if (!exp) return { overdue: [], total: 0 };
-  const recent = txns.filter((t) => daysBetween(t.date, today) <= 365);
-  let credit = recent.filter((t) => t.amount > 0 && (norm(t.category) === reimb || norm(t.category) === exp))
-    .reduce((s, t) => s + t.amount, 0);
-  const expenses = recent.filter((t) => t.amount < 0 && norm(t.category) === exp).sort((a, b) => a.date.localeCompare(b.date));
-  const open = [];
-  expenses.forEach((t) => {
-    const cost = -t.amount;
-    if (credit >= cost - 0.005) credit -= cost; else { open.push(Object.assign({}, t, { owed: cost - Math.max(credit, 0) })); credit = 0; }
+  const byDate = (a, b) => a.date.localeCompare(b.date);
+  const credits = txns.filter((t) => t.amount > 0 && norm(t.category) && (norm(t.category) === reimb || norm(t.category) === exp)).sort(byDate);
+  const expenses = txns.filter((t) => t.amount < 0 && norm(t.category) === exp).sort(byDate).map((t) => Object.assign({}, t, { owed: -t.amount }));
+  // Each repayment covers the oldest open expense from the year before it (or up to 30 days after,
+  // for one that posts late), so a repayment for last year's trip never pays for this year's.
+  credits.forEach((c) => {
+    let left = c.amount;
+    expenses.forEach((t) => {
+      const age = daysBetween(t.date, c.date);
+      if (left < 0.005 || t.owed < 0.005 || age > 365 || age < -30) return;
+      const used = Math.min(left, t.owed);
+      t.owed -= used; left -= used;
+    });
   });
+  const open = expenses.filter((t) => t.owed >= 0.005 && daysBetween(t.date, today) <= 365);
   const overdue = open.filter((t) => daysBetween(t.date, today) >= waitDays);
   return { overdue, total: open.reduce((s, t) => s + t.owed, 0) };
 }
@@ -1248,7 +1325,7 @@ function monthlySummary(ctx, month) {
   });
   const shown = ctx.categories.filter((c) => !c.hidden);
   const budget = (re) => shown.filter((c) => re.test(c.type)).reduce((s, c) => s + (c.budgets[month] || 0), 0);
-  const min = Number(set['Monthly summary: overspent minimum ($)']) || 250;
+  const min = num_(set['Monthly summary: overspent minimum ($)'], 250);
   const over = shown.filter((c) => /expense/i.test(c.type))
     .map((c) => ({ name: c.name.trim(), budget: c.budgets[month] || 0, spent: spentBy.get(c) || 0 }))
     .map((c) => Object.assign(c, { over: c.spent - c.budget })).filter((c) => c.over >= 0.01)
@@ -1276,6 +1353,7 @@ function monthlySummary(ctx, month) {
     const c = types.get(category);
     return { name, allowance: c ? c.budgets[month] || 0 : 0, cards: mine.map((a) => ({ name: a.name.trim(), owed: -a.balance })), owed: -sum(mine) };
   });
+  const quietDays = num_(set['Quiet account alert (days)'], 5);
   const others = cards.filter((a) => !used.has(a) && Math.abs(a.balance) >= 0.005).map((a) => ({ name: a.name.trim(), owed: -a.balance }));
   return {
     month, today: ctx.today, income, spending, net: income - spending, yearNet,
@@ -1285,7 +1363,7 @@ function monthlySummary(ctx, month) {
     travel: set['Monthly summary: travel account'] === '' || set['Monthly summary: travel account'] == null ? null : sum(byDigits(String(set['Monthly summary: travel account']).trim())),
     investments: sum(live.filter((a) => /^investments$/i.test(a.group))), netWorth: sum(live),
     people, others, owed: -sum(cards),
-    stuck: quietAccounts(ctx.accounts, ctx.txns, ctx.today, [], 5),
+    stuck: quietDays ? quietAccounts(ctx.accounts, ctx.txns, ctx.today, ignoreList_(set['Ignore accounts for connection alerts']), quietDays) : [],
   };
 }
 

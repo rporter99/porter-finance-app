@@ -701,3 +701,9 @@ button.acct-row { font: inherit; color: inherit; }
 .diff .less { right: 50%; background: var(--bar-ok); border-radius: 4px 0 0 4px; }
 .whatif { margin-bottom: 14px; }
 .whatif input { width: 100%; height: 32px; margin: 2px 0 0; accent-color: var(--accent); }
+
+/* Trends: category and vendor pickers side by side */
+.ins-picks { display: flex; gap: 8px; }
+.ins-picks > * { flex: 1 1 0; min-width: 0; }
+button.ins-select { text-align: left; }
+#view-insights [data-list] { scroll-margin-top: calc(env(safe-area-inset-top) + 64px); }
