@@ -271,7 +271,7 @@ select { appearance: none; -webkit-appearance: none; padding-right: 28px;
 /* Connections */
 .tabbar button { position: relative; }
 .tabbar button .count-badge {
-  position: absolute; z-index: 2; top: 0; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px;
+  position: absolute; z-index: 2; top: 0; left: calc(50% + 6px); min-width: 8px; height: 18px; padding: 0 5px;
   border-radius: 9px; background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
   font-family: var(--font-num); border: 2px solid var(--card); box-sizing: content-box;
 }
@@ -407,6 +407,7 @@ button.acct-row { font: inherit; color: inherit; }
 .donut .track { stroke: var(--track); }
 .donut .arc { cursor: pointer; }
 .donut-total { font-size: 6.2px; font-weight: 700; fill: var(--text); text-anchor: middle; }
+.donut-total.long { font-size: 4.1px; letter-spacing: 0; }
 .donut-sub { font-size: 3.4px; fill: var(--muted); text-anchor: middle; }
 .legend { flex: 1; min-width: 0; }
 .leg-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; background: none; border: 0; padding: 4px 0; color: inherit; font: inherit; font-size: 13px; text-align: left; }
@@ -528,12 +529,12 @@ button.acct-row { font: inherit; color: inherit; }
   .ic-home { background: #4a1b0c; color: #f0997b; }
   .ic-chart { background: #26215c; color: #afa9ec; }
 }
-.acct-row .name, .manual-row .name { flex: 1; }
+.acct-row .name, .manual-row .name, #toggle-healthy .name { flex: 1; }
 
 /* Budget group icons */
 .gi { display: inline-flex; vertical-align: -3px; margin-right: 6px; }
 .gi svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: 0.85; }
-.acct-row .name .small, .manual-row .name .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-row .name .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Connections: status tiles, dots, fill strip, legend */
 .ic-st-ok { background: #e1f5ee; color: #0f6e56; }
@@ -757,3 +758,6 @@ button.ins-select { text-align: left; }
 .pocket-body .ins-stat b, .ins-card .chart + .ins-stats b { font-size: 15px; }
 .pocket-body .ins-stats { gap: 6px; }
 .pocket-body .ins-stats b { font-size: 14px; }
+
+/* Read out by VoiceOver, not shown. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

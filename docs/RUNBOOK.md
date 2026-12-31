@@ -39,13 +39,13 @@ Settings live on the **Automation Settings** tab (column B). Each row's column C
 
 ## Every January
 
-The budget columns for the new year were added on December 28 as a copy of the old year. Change any amounts in the app (Budget > Edit budget, then the › arrow to the new year) or on Categories, check that all 12 months are there (the Year screen on Insights needs them to compare with the budget), then set the year on the Yearly Budget tab and the year and month on the Monthly Budget tab.
+The automation adds the budget columns for the new year on December 28 as a copy of the old year (or on a later run up to January 7 if those days were missed). Change any amounts in the app (Budget > Edit budget, then the › arrow to the new year) or on Categories, check that all 12 months are there (the Year screen on Insights needs them to compare with the budget), then set the year on the Yearly Budget tab and the year and month on the Monthly Budget tab.
 
 ## Automation Settings reference
 
 | Setting | Meaning |
 |---|---|
-| Large charge alert ($) | Alert for any single charge at least this big |
+| Large charge alert ($) | Alert for any single charge at least this big. Charges more than 14 days old when they arrive are skipped |
 | New merchant alert minimum ($) | First-ever charge from a merchant, at least this big |
 | Low balance accounts / floor | Comma-separated account names and the balance that triggers an alert |
 | Remove exact duplicates automatically | Yes/No. Same Transaction ID, identical fields |
@@ -63,11 +63,11 @@ The budget columns for the new year were added on December 28 as a copy of the o
 | Investment contributions | `Last digits or account name = monthly amount = yearly growth %`, separated by semicolons. Add `= work` when the money goes in through work and not from the household budget |
 | Loan payments | `Last digits or account name = monthly payment = yearly interest rate %`, separated by semicolons. Principal and interest only, no escrow |
 | Monthly summary: card allowances | `Name = allowance category = last digits of that person's cards`, people separated by semicolons |
-| Create next year's budget | Yes/No. On December 28, adds next year's 12 budget columns |
+| Create next year's budget | Yes/No. From December 28 to January 7, adds the new year's 12 budget columns if they aren't there |
 | Backups to keep / Quiet hours / Also email alerts | Housekeeping |
 | Photo: Accounts / Budget / Transactions / Connections | Optional direct https image links for the header photos ("Connections" is the To do tab) |
 | Photo: Insights | Optional, same idea. `setup` doesn't add this row, so type it in yourself. Blank or missing = the built-in Accounts photo |
-| Fixed bill categories | Optional, comma-separated category names. These are left out of the Budget "Everyday" chart and get Paid / Not paid yet instead of a pace check. The Insights forecast also treats them as bills, not everyday spending. Blank = the app guesses (mortgage, rent, insurance, utilities, phone, internet, subscriptions, loans, giving, tax…) |
+| Fixed bill categories | Optional, comma-separated category names. These are left out of the Budget "Everyday" chart and get Paid / Not paid yet instead of a pace check. The Insights forecast also treats them as bills, not everyday spending. Blank = the app guesses (mortgage, rent, insurance, utilities, phone, internet, subscriptions, loans, charity, donations, tax…) |
 
 ## Things that have gone wrong, and the fix
 

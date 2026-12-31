@@ -158,6 +158,12 @@
   }
 
   function startSignIn(silent) {
+    // With no connection the redirect would leave the app for a Google page that can't load.
+    if (navigator.onLine === false) {
+      if (state.data) showBanner("You're offline. These numbers may be out of date.", 'Reconnect', () => startSignIn(silent));
+      else showSignIn("You're offline. Connect to the internet, then sign in.");
+      return;
+    }
     saveUi();
     const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
     localStorage.setItem(STATE_KEY, nonce);
@@ -437,7 +443,8 @@
       const ignore = setting('Ignore accounts for connection alerts').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
       // Savings targets, and the rates and contributions behind the Net worth projections.
       const savings = window.Insights.parseTargets(setting('Monthly summary: savings targets'));
-      const rate = parseFloat(setting('Investment growth rate (%)'));
+      const typed = parseFloat(setting('Investment growth rate (%)'));
+      const rate = typed > 0 && typed < 0.3 ? typed * 100 : typed;   // Sheets stores a typed "7%" as 0.07
       const growth = { rate: isFinite(rate) ? rate : 7, invest: window.Insights.parsePlans(setting('Investment contributions')), loans: window.Insights.parsePlans(setting('Loan payments')) };
       // Optional header photos: "Photo: Accounts" etc. on the Automation Settings tab (direct https image links).
       const photos = {};
@@ -1016,6 +1023,7 @@
       applyPhotos(data.photos);
       state.loadedAt = Date.now();
       hideBanner();
+      if (state.budgetEditing && state.budgetEditing.failed) recheckBudgetForm();
       fillFilters();
       render();
       return 'ok';
@@ -1352,6 +1360,11 @@
   // Budget for a category in a month ('YYYY-MM'), from that month's column on the Categories tab.
   const budgetFor = (c, month) => (c.budgets ? c.budgets[month] || 0 : c.budget || 0);
   const budgetMonth = () => state.budgetMonth || thisMonth();
+  // The current month is kept as '' so the screen moves on when the month turns. A month that
+  // isn't loaded (after a sign-in reload) goes back to this month instead of showing $0.
+  function checkBudgetMonth() {
+    if (state.budgetMonth && (state.budgetMonth === thisMonth() || !budgetMonths().includes(state.budgetMonth))) state.budgetMonth = '';
+  }
 
   // Months to offer on the Budget screen: any month with a budget or transactions, up to this one.
   function budgetMonths() {
@@ -1413,6 +1426,7 @@
   }
 
   function renderBudget() {
+    checkBudgetMonth();
     if (state.budgetView === 'year' && !state.budgetCat && !state.chartFull) { renderBudgetYear(); return; }
     if (state.budgetCat) { renderBudgetDetail(state.budgetCat); return; }
     if (state.chartFull) { renderChartFull(); return; }
@@ -1437,7 +1451,7 @@
       when = daysLeft === 0 ? 'Last day of the month' : `${daysLeft} day${daysLeft === 1 ? '' : 's'} to go`;
     }
     // Ring on the right: how much of the budget is used, with a tick for how far through the month we are.
-    const usedPct = totalBudget > 0 ? Math.min(1, totalSpent / totalBudget) : 0;
+    const usedPct = totalBudget > 0 ? Math.max(0, Math.min(1, totalSpent / totalBudget)) : 0;
     const dim = new Date(y, m, 0).getDate();
     const elapsed = month < thisMonth() ? 1 : month > thisMonth() ? 0 : Math.min(1, new Date().getDate() / dim);
     const C = 2 * Math.PI * 15.915;
@@ -1448,8 +1462,8 @@
       <line class="ring-tick" x1="21" y1="3.2" x2="21" y2="7.2" transform="rotate(${(elapsed * 360).toFixed(1)} 21 21)"/></svg>
       <div class="ring-mid"><b>${Math.round(usedPct * 100)}%</b><span>used</span></div></div>` : '';
     let html = `<div class="hero photo photo-budget budget-hero"><div class="hero-text">
-      <div class="big"><span data-count="${totalSpent}">${fmt0(totalSpent)}</span> <span class="muted small" style="font-weight:400">of ${fmt0(totalBudget)}</span></div>
-      <div class="small ${ringStatus === 'over' ? 'neg' : 'muted'}">${left >= 0 ? fmt0(left) + ' left' : fmt0(-left) + ' over'} · ${when}</div>
+      <div class="big"><span data-count="${totalSpent}">${fmt0(totalSpent)}</span> <span class="muted small" style="font-weight:400">${totalBudget > 0 ? `of ${fmt0(totalBudget)}` : 'spent'}</span></div>
+      <div class="small ${totalBudget > 0 && ringStatus === 'over' ? 'neg' : 'muted'}">${totalBudget <= 0 ? `No budget set for ${monthName}` : left >= 0 ? fmt0(left) + ' left' : fmt0(-left) + ' over'} · ${when}</div>
       ${fromSavings >= 1 ? `<div class="small muted">Plus ${fmt0(fromSavings)} paid from savings</div>` : ''}</div>${ring}</div>`;
     html += budgetViewSeg() + budgetMonthSelect() + budgetPickHtml('');
     html += donutHtml(month);
@@ -1518,7 +1532,7 @@
       return `<div class="fund"><div class="budget-top"><span>${esc(g.name)}</span><span>${fmt0(put)} <span class="of">/ ${fmt0(g.target)}</span></span></div>
         <div class="bar"><i style="width:${g.target ? Math.min(100, Math.max(0, (put / g.target) * 100)).toFixed(1) : 0}%"></i></div><div class="pace ${met ? 'ok' : ''}">${line}</div>
         ${cats.filter((c) => fundOf(c) === g).map((c) => ({ c, year: inYear(c.name) })).filter(({ c, year }) => Math.abs(c.spent) >= 0.5 || Math.abs(year) >= 0.5).map(({ c, year }) => `<button class="fund-cat budget-item" data-cat="${esc(c.name)}">
-          <span>${esc(c.name.trim())} spending</span><span>${fmt0(c.spent)} <span class="of">· ${fmt0(year)} in ${month.slice(0, 4)}</span> <span class="chev">›</span></span></button>`).join('')}</div>`;
+          <span>${esc(c.name.trim())} spending</span><span>${fmt0(c.spent)} <span class="of">· ${fmt0(year)} in ${yearSpan(month)}</span> <span class="chev">›</span></span></button>`).join('')}</div>`;
     }).join('')}</div>`;
   }
 
@@ -1531,7 +1545,7 @@
     const y = budgetYear(), years = budgetYears(), at = years.indexOf(y);
     if (!y) { $('view-budget').innerHTML = budgetViewSeg() + emptyHtml('chart', 'No monthly budgets', 'Tiller keeps them in month columns on the Categories tab.'); return; }
     const old = $('view-budget').querySelector('.year-scroll'), keep = old && old.dataset.year === y ? old.scrollLeft : null;
-    const months = monthsOf(y), now = thisMonth(), num = (v) => Math.round(v).toLocaleString('en-US').replace('-', '−');
+    const months = monthsOf(y), now = thisMonth(), num = (v) => (Math.round(v) || 0).toLocaleString('en-US').replace('-', '−');
     const cats = editableCats(), income = cats.filter((c) => /income/i.test(c.type)), spending = cats.filter((c) => !/income/i.test(c.type));
     const per = (list) => months.map((m) => list.reduce((s, c) => s + budgetFor(c, m), 0));
     const add = (a) => a.reduce((s, v) => s + v, 0);
@@ -1541,7 +1555,7 @@
     const section = (title, list) => (list.length ? `<tr class="grp"><th scope="rowgroup">${esc(title)}</th><td colspan="13"></td></tr>${list.sort(byName).map((c) => `<tr data-bedit="${esc(c.name)}"><th scope="row"><button>${esc(c.name.trim())}</button></th>${cells(months.map((m) => budgetFor(c, m)))}</tr>`).join('')}` : '');
     const arrow = (v, label, sign) => `<button class="mn-arrow" data-byear="${v || ''}" aria-label="${label}"${v ? '' : ' disabled'}>${sign}</button>`;
     let html = `<div class="hero photo photo-budget"><div class="label">${y} budget</div><div class="big">${fmt0(add(out))} <span class="muted small" style="font-weight:400">of spending</span></div>
-      <div class="small muted">${fmt0(add(inn))} income${add(aside) ? ` · ${fmt0(add(aside))} set aside` : ''} · ${add(left) >= 0 ? `${fmt0(add(left))} left to save` : `${fmt0(-add(left))} short`}</div></div>`;
+      <div class="small muted">${fmt0(add(inn))} income${add(aside) ? ` · ${fmt0(add(aside))} set aside` : ''} · ${Math.round(add(left)) >= 0 ? `${fmt0(Math.abs(add(left)))} left to save` : `${fmt0(-add(left))} short`}</div></div>`;
     html += budgetViewSeg() + `<div class="month-nav">${arrow(years[at - 1], 'Previous year', '‹')}<div class="month-select ins-year">${y}</div>${arrow(years[at + 1], 'Next year', '›')}</div>` + budgetPickHtml('', cats);
     html += `<div class="card year-card"><div class="year-scroll" data-year="${y}" tabindex="0" role="region" aria-label="${y} budget by month"><table class="year-table"><thead><tr><th>Category</th>${months.map((m) => `<th class="${m === now ? 'now' : ''}">${new Date(+y, +m.slice(5) - 1, 1).toLocaleDateString('en-US', { month: 'short' })}</th>`).join('')}<th>Year</th></tr></thead><tbody>
       ${total('Income', inn)}${total('Spending', out)}${add(aside) ? total('Set aside', aside) : ''}${total('Left to save', left, 'left')}
@@ -1569,6 +1583,7 @@
     $('budget-from').innerHTML = months.map((m) => `<option value="${m}"${m === from ? ' selected' : ''}>${m === months[0] ? 'All year' : `${monthShort(m)} on`}</option>`).join('');
     $('budget-fill').value = '';
     $('budget-error').hidden = true;
+    lockBudgetForm(state.budgetEditing, false);
     updateBudgetForm();
     $('budget-backdrop').hidden = false;
     $('budget-sheet').hidden = false;
@@ -1591,11 +1606,37 @@
     return now;
   }
   function updateBudgetForm() {
+    if (state.budgetEditing.saving) return;
     const e = state.budgetEditing, now = budgetChanges(), n = now ? Object.keys(now).length : 0;
     const total = (o) => Object.values(o).reduce((s, v) => s + v, 0), was = total(e.was), after = now ? total({ ...e.was, ...now }) : was;
     $('budget-sub').textContent = `${e.year}: ${fmt0(after)}${n && Math.round(after - was) ? ` (${signed(after - was)})` : ''}`;
     $('budget-save').disabled = !n;
     $('budget-save').textContent = n ? `Save ${n} month${n === 1 ? '' : 's'}` : now ? 'No changes' : 'Check the amounts';
+  }
+  // While a save is running nothing can be typed, so no edit is lost when the form closes.
+  function lockBudgetForm(e, on) {
+    e.saving = on;
+    for (const el of $('budget-sheet').querySelectorAll('input, select, #budget-fill-btn')) el.disabled = on;
+  }
+  // After a save that failed, or whose answer never arrived: compare the form with what the sheet
+  // holds now, so it can be saved again (or closed, if the change did go through).
+  function recheckBudgetForm() {
+    const e = state.budgetEditing, c = state.data.categories.find((x) => x.name === e.name);
+    if (!c || e.saving) return;
+    e.failed = false;
+    const moved = [];
+    for (const el of $('budget-months').querySelectorAll('[data-bm]')) {
+      const m = el.dataset.bm, v = budgetFor(c, m), same = (a, b) => Math.round(a * 100) === Math.round(b * 100);
+      if (same(v, e.was[m])) continue;
+      const typed = readMoney(el.value);
+      if (same(typed, e.was[m])) el.value = budgetText(v);        // not one of the user's changes
+      if (!same(typed, v)) moved.push(`${monthShort(m)} is now ${fmt0(v)}`);
+      e.was[m] = v;
+    }
+    const left = budgetChanges();
+    if (left && !Object.keys(left).length && !moved.length) { closeBudgetForm(); toast(`${e.name.trim()} budget saved`, 3000); return; }
+    updateBudgetForm();
+    if (moved.length) $('budget-error').textContent = `The sheet has changed: ${moved.join(', ')}. ${left && Object.keys(left).length ? 'Save again to use your amounts.' : 'Check the amounts.'}`;
   }
   function fillBudgetForm() {
     const v = readMoney($('budget-fill').value);
@@ -1606,6 +1647,7 @@
   async function submitBudget() {
     const e = state.budgetEditing, now = e && budgetChanges();
     if (!now || !Object.keys(now).length || $('budget-save').disabled) return;
+    lockBudgetForm(e, true);
     $('budget-save').disabled = true;
     $('budget-save').textContent = 'Saving…';
     $('budget-error').hidden = true;
@@ -1620,8 +1662,10 @@
       toast(`${e.name.trim()} budget saved`, 3000);
       await loadData({ quiet: true });
     } catch (err) {
-      const text = err instanceof AuthError ? 'Your sign-in expired, so nothing was saved. Close this and sign in again.' : (err.message || "Couldn't save the budget.");
+      const text = err instanceof AuthError ? 'Your sign-in expired before this was confirmed. Close this, sign in again and check the amounts.' : (err.message || "Couldn't save the budget.");
       if (state.budgetEditing !== e) { toast(text, 4000); return; }
+      lockBudgetForm(e, false);
+      e.failed = !(err instanceof AuthError);
       updateBudgetForm();
       $('budget-error').textContent = text;
       $('budget-error').hidden = false;
@@ -1642,10 +1686,23 @@
       if (state.chartScope === 'everyday' && isFixedCat(c.name)) continue;
       sums.set(t.category, (sums.get(t.category) || 0) - t.amount);
     }
-    return [...sums].filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]);
+    const rows = [...sums].filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]);
+    // A category with more refunds than spending can't be a slice, but it still counts in the total.
+    rows.net = [...sums.values()].reduce((s, v) => s + v, 0);
+    return rows;
   }
 
-  const chartLabel = (month) => (state.chartRange === 'year' ? `${month.slice(0, 4)} so far`
+  // What a year's total up to `month` covers: "2026 so far", "2026", "Jan–Nov 2026", or fewer
+  // months when the loaded history starts partway through the year.
+  function yearSpan(month) {
+    const y = month.slice(0, 4), from = state.fullHistory || !state.data.historyFrom ? '' : state.data.historyFrom.slice(0, 7);
+    const first = from > `${y}-01` ? from : `${y}-01`;
+    if (first === month) return `${monthShort(month)} ${y}`;
+    if (first > `${y}-01`) return `${monthShort(first)}–${monthShort(month)} ${y}`;
+    if (month === thisMonth() && localKey(new Date()).slice(5) !== '12-31') return `${y} so far`;
+    return month.slice(5) === '12' ? y : `Jan–${monthShort(month)} ${y}`;
+  }
+  const chartLabel = (month) => (state.chartRange === 'year' ? yearSpan(month)
     : state.chartScope === 'everyday' ? 'everyday'
     : new Date(+month.slice(0, 4), +month.slice(5, 7) - 1, 1).toLocaleDateString('en-US', { month: 'long' }));
 
@@ -1669,11 +1726,13 @@
   }
 
   // Small chart on the Budget screen: top 5 categories plus Other. Tapping it opens the full chart.
+  const donutTotal = (v, y) => `<text x="21" y="${y}" class="donut-total${fmt0(v).length > 7 ? ' long' : ''}">${fmt0(v)}</text>`;
+  const refundNote = (rows, total) => (total - rows.net > 0.5 ? `<div class="muted small donut-note">The total takes off ${fmt0(total - rows.net)} in categories with more refunds than spending.</div>` : '');
   function donutHtml(month) {
     const rows = spendingByCategory(month);
     if (!rows.length) {
       return state.chartScope === 'everyday' ? `<div class="card donut-card"><div class="donut-head">${rangeSeg()}</div>
-        <div class="muted small center donut-note">No everyday spending in ${esc(state.chartRange === 'year' ? month.slice(0, 4) : monthLabel(month))}.</div></div>` : '';
+        <div class="muted small center donut-note">No everyday spending in ${esc(state.chartRange === 'year' ? yearSpan(month) : monthLabel(month))}.</div></div>` : '';
     }
     const total = rows.reduce((s, r) => s + r[1], 0);
     const top = rows.slice(0, 5);
@@ -1684,12 +1743,12 @@
     const label = chartLabel(month);
     const legend = slices.map((sl) => `<div class="leg-row">
       <span><i class="dot ${sl.cls}"></i>${esc(sl.name.trim())}</span><span>${Math.round((sl.v / total) * 100)}%</span></div>`).join('');
-    return `<div class="card donut-card" id="chart-open" role="button" aria-label="Show all categories"><div class="donut-head">
+    return `<div class="card donut-card" id="chart-open"><button class="sr-only">Show all categories</button><div class="donut-head">
       ${rangeSeg()}</div>
       <div class="donut-body"><svg viewBox="0 0 42 42" class="donut" role="img" aria-label="Spending by category">
         <circle class="track" cx="21" cy="21" r="15.915"></circle>${arcs}
-        <text x="21" y="21" class="donut-total">${fmt0(total)}</text><text x="21" y="26.5" class="donut-sub">${esc(label)}</text></svg>
-      <div class="legend">${legend}</div></div>${everydayNote()}</div>`;
+        ${donutTotal(rows.net, 21)}<text x="21" y="26.5" class="donut-sub">${esc(label)}</text></svg>
+      <div class="legend">${legend}</div></div>${refundNote(rows, total)}${everydayNote()}</div>`;
   }
 
   const everydayNote = () => (state.chartScope === 'everyday' ? '<div class="muted small donut-note">Leaves out fixed bills like mortgage, insurance, utilities and subscriptions.</div>' : '');
@@ -1714,10 +1773,10 @@
     }
     html += `<svg viewBox="0 0 42 42" class="donut donut-big" role="img" aria-label="Spending by category">
         <circle class="track" cx="21" cy="21" r="15.915"></circle>${arcs}
-        <text x="21" y="${sel ? 20 : 21.2}" class="donut-total">${fmt0(sel ? sel.v : total)}</text>
+        ${donutTotal(sel ? sel.v : rows.net, sel ? 20 : 21.2)}
         <text x="21" y="${sel ? 24 : 25.4}" class="donut-sub">${esc(sel ? sel.name.trim().slice(0, 22) : chartLabel(month))}</text>
         ${sel ? `<text x="21" y="27.4" class="donut-sub">${Math.round((sel.v / total) * 100)}% of ${fmt0(total)}</text>` : ''}</svg>`;
-    html += `<div class="muted small center">${rows.length} categor${rows.length === 1 ? 'y' : 'ies'} · tap one to see its transactions</div></div><div class="card">`;
+    html += `<div class="muted small center">${rows.length} categor${rows.length === 1 ? 'y' : 'ies'} · tap one to see its transactions</div>${refundNote(rows, total)}</div><div class="card">`;
     for (const sl of slices) {
       const isOpen = sl.name === open;
       html += `<button class="all-cat${isOpen ? ' open' : ''}" data-chart-cat="${esc(sl.name)}">
@@ -1778,6 +1837,10 @@
   function renderInsights() {
     const v = state.insView;
     const md = insModel();
+    // Picks that mean "now" are kept that way, so they move on with the month and the year.
+    if (state.insMonth === md.month) state.insMonth = '';
+    if (state.insYear === md.month.slice(0, 4)) state.insYear = '';
+    if (state.insSpan === md.month.slice(0, 4)) state.insSpan = 'now';
     const body = { forecast: insForecastHtml, compare: insCompareHtml, trends: insTrendsHtml, year: insYearHtml, worth: insWorthHtml }[v](md);
     $('view-insights').innerHTML = body.hero + `<div class="ins-nav">${segHtml('ins', INS_VIEWS, v)}</div>` + body.html;
   }
@@ -1788,7 +1851,7 @@
     const p = Math.pow(10, Math.floor(Math.log10(v)));
     return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((n) => n * p).find((n) => n >= v);
   }
-  const axisMoney = (v) => (Math.abs(v) >= 1e6 ? `$${+(v / 1e6).toFixed(2)}M` : Math.abs(v) >= 1000 ? `$${+(v / 1000).toFixed(1)}k` : `$${Math.round(v)}`).replace('$-', '−$');
+  const axisMoney = (v) => (Math.abs(v) >= 1e6 ? `$${+(v / 1e6).toFixed(2)}M` : Math.abs(v) >= 1000 ? `$${+(v / 1000).toFixed(2)}k` : Math.abs(v) < 10 && v % 1 ? `$${v.toFixed(2)}` : `$${Math.round(v)}`).replace('$-', '−$');
   const CH = { w: 340, h: 176, l: 40, r: 4, t: 10, b: 20 };   // chart box, in drawing units
   const gridHtml = (y, ticks) => ticks.map((v) => `<line class="ch-grid" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>
     <text class="ch-t" x="${CH.l - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${axisMoney(v)}</text>`).join('');
@@ -1978,6 +2041,9 @@
 
   // ---- Trends: a category, a merchant, or everything, for one month, a year, or the last 12 months.
   function insTrendsHtml(md) {
+    // An account or vendor that is no longer in the data would show $0 with nothing picked.
+    if (state.insTarget.acct && !insAccounts().some((x) => x.key === state.insTarget.acct)) state.insTarget = { ...state.insTarget, acct: '' };
+    if (state.insTarget.merchant && !md.vendorNames.has(state.insTarget.merchant)) state.insTarget = { ...state.insTarget, merchant: '' };
     const target = state.insTarget;
     const years = INS.yearsOf(md), thisYear = md.month.slice(0, 4);
     // With one year loaded, the year and the last 12 months are the same thing.
@@ -2110,6 +2176,7 @@
   function insWhatIfHtml(md) {
     const cats = whatIfCats(md);
     if (!cats.length) return '';
+    for (const name of Object.keys(state.whatIf)) if (!cats.some((c) => c.name === name)) delete state.whatIf[name];
     const on = Object.keys(state.whatIf);
     let html = `<div class="section-label"><span>What if</span>${on.length ? '<button class="btn-mini ghost" id="whatif-clear">Start over</button>' : ''}</div><div class="card ins-card">`;
     for (const name of on) {
@@ -2793,14 +2860,14 @@
     const seen = new Set();
     // Quiet-account alerts repeat every 7 days; the extra day covers the gap until the repeat.
     return (state.data.alerts || [])
-      .filter((a) => sheetSerialNow() - a.when <= (isStuckAlert(a) ? 8 : 7) && (isStuckAlert(a) || !LIVE_TYPES.has(a.type)) && !hidden.has(alertKey(a)))
+      .filter((a) => sheetSerialNow() - a.when <= (isStuckAlert(a) ? 8 : 7) && (isStuckAlert(a) || !LIVE_TYPES.has(a.type)))
       .filter((a) => {                                   // the same alert repeated: keep only the newest
         const id = a.key || a.title;
         if (seen.has(id)) return false;
         seen.add(id);
         return true;
       })
-      .filter((a) => !alertResolved(a));
+      .filter((a) => !hidden.has(alertKey(a)) && !alertResolved(a));   // after merging, so dismissing one never brings back an older copy
   }
 
   function alertsHtml() {
@@ -2992,7 +3059,7 @@
     const ptr = $('ptr');
     let y0 = null, dy = 0;
     const blocked = () => $('app').hidden || !$('sheet').hidden || !$('review').hidden || !$('lock').hidden ||
-      !$('split-sheet').hidden || !$('goal-sheet').hidden || !$('manual-sheet').hidden || !$('vendor-sheet').hidden;
+      !$('split-sheet').hidden || !$('goal-sheet').hidden || !$('manual-sheet').hidden || !$('vendor-sheet').hidden || !$('budget-sheet').hidden;
     document.addEventListener('touchstart', (e) => {
       if (window.scrollY > 0 || blocked() || state.loading) { y0 = null; return; }
       y0 = e.touches[0].clientY; dy = 0;
@@ -3022,8 +3089,7 @@
   const reviewQueue = () => state.data.txns.filter((t) => (!t.category && !t.reviewed) || t.ask)
     .sort((a, b) => (b.ask ? 1 : 0) - (a.ask ? 1 : 0) || b.date.localeCompare(a.date) || a.row - b.row);
 
-  const merchant = (d) => String(d).toLowerCase().replace(/[#*]/g, ' ').split(/\s+/)
-    .filter((w) => w && !/\d/.test(w)).join(' ').replace(/[^a-z0-9&' ]/g, '').trim();
+  const merchant = (d) => window.Insights.merchantKey(d);   // the automation's alert keys use the same rule
 
   // Likely categories: what this merchant was categorized as before, then your most used ones.
   function suggestCategories(t) {

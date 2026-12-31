@@ -199,10 +199,25 @@ function runDaily() {
 }
 
 function dailyChecks_() {
-  PropertiesService.getScriptProperties().deleteProperty('dailyWaiting');
-  if (new Date().getDay() === 1) safely_('Removed Duplicates tidy-up', () => tidyRemovedLog());
-  safely_('Backup', () => backupSpreadsheet_());
-  const ctx = loadContext_();
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty('dailyWaiting');
+  const [triedOn, n] = String(props.getProperty('dailyTries') || '').split(':');
+  const tries = triedOn === todayKey_() ? Number(n) || 0 : 0;
+  if (!tries) {
+    if (new Date().getDay() === 1) safely_('Removed Duplicates tidy-up', () => tidyRemovedLog());
+    safely_('Backup', () => backupSpreadsheet_());
+  }
+  let ctx;
+  try {
+    ctx = loadContext_();
+  } catch (e) {
+    // The sheet didn't load. The next hourly run tries again, up to 3 times in a day.
+    props.setProperty('dailyTries', todayKey_() + ':' + (tries + 1));
+    if (tries < 2) { props.setProperty('dailyWaiting', 'yes'); throw e; }
+    safely_('Morning checks', () => { throw e; });
+    return;
+  }
+  props.deleteProperty('dailyTries');
   const day = Number(ctx.today.slice(8, 10));
   const monday = new Date().getDay() === 1;
   safely_('Bills', () => checkBills_(ctx));
@@ -210,7 +225,8 @@ function dailyChecks_() {
   if (monday) safely_('Rule suggestions', () => refreshRuleSuggestions_(ctx));
   if (monday) safely_('Reimbursements', () => checkReimbursements_(ctx));
   if (day === 1 && ['01', '04', '07', '10'].includes(ctx.today.slice(5, 7))) safely_('Manual accounts', () => remindManualAccounts_(ctx));
-  if (ctx.today.slice(5) >= '12-28') safely_('Next year\'s budget', () => createNextYearBudget_(ctx));
+  // From December 28, and in the first week of January in case those runs were missed.
+  if (ctx.today.slice(5) >= '12-28' || ctx.today.slice(5) <= '01-07') safely_('Next year\'s budget', () => createNextYearBudget_(ctx));
   safely_('Monthly summary', () => checkMonthlySummary_(ctx));
 }
 
@@ -272,16 +288,18 @@ function removeRows_(ctx, list) {
   let ids = readIds();
   for (let i = 0; i < targets.length; i += GROUP) {
     if (i && Date.now() - runStart_ > CLEANUP_LIMIT_MS) break;
-    const group = targets.slice(i, i + GROUP).filter((t) => ids[t.row - 1] === t.id);
-    if (!group.length) continue;
-    const low = group[group.length - 1].row, high = group[0].row;
+    const wanted = targets.slice(i, i + GROUP).filter((t) => ids[t.row - 1] === t.id);
+    if (!wanted.length) continue;
+    const low = wanted[wanted.length - 1].row, high = wanted[0].row;
     const shown = sheet.getRange(low, 1, high - low + 1, width).getDisplayValues();
     const top = Math.max(2, low - MARGIN);
     const saved = sheet.getRange(top, 1, high - top + 1, width).getValues();
+    // If rows moved since the IDs were read, nothing in this group is where it was: leave it for the next run.
+    const group = wanted.filter((t) => shown[t.row - low][ctx.col.id] === t.id);
+    if (group.length < wanted.length) break;
     const rows = [];
     group.forEach((t) => {
       const cells = shown[t.row - low];
-      if (cells[ctx.col.id] !== t.id) return;
       const k = cells.join('\u0001');
       if (!logged.has(k)) { rows.push([stamp].concat(cells)); logged.add(k); }
     });
@@ -297,6 +315,12 @@ function removeRows_(ctx, list) {
     const after = readIds();
     const lost = missingIds(ids, after, group.map((t) => t.id));
     gone += group.length;
+    const blanks = (list) => list.filter((id) => !id).length;
+    if (blanks(after) < blanks(ids)) {
+      notify_('lostblank:' + stamp, 'error', 'Duplicate cleanup was interrupted',
+        'The sheet changed during the cleanup, and a transaction without a Transaction ID (one typed by hand) may be gone. Compare with the newest backup in Google Drive.');
+      if (!lost.length) break;
+    }
     if (lost.length) {
       const back = lost.map((id) => saved.find((r) => String(r[ctx.col.id]) === id)).filter(Boolean);
       if (back.length) {
@@ -414,6 +438,7 @@ function checkNewCharges_(ctx) {
   const newest = maxAdded_(ctx.txns);
   if (!mark) { props.setProperty('watermark', String(newest)); return; }
   const found = newChargeAlerts(ctx.txns, mark, {
+    today: ctx.today,
     large: num_(ctx.settings['Large charge alert ($)'], 500),
     newMin: num_(ctx.settings['New merchant alert minimum ($)'], 100),
     catTypes: ctx.catTypes,
@@ -556,7 +581,7 @@ function sendSummary_(ctx, month, to, sample) {
 /** Adds next year's 12 month columns to the Categories tab, copied from this year. Does nothing if they exist. */
 function createNextYearBudget_(ctx) {
   if (!yes_(ctx.settings['Create next year\'s budget'])) return;
-  const year = Number(ctx.today.slice(0, 4));
+  const year = Number(ctx.today.slice(0, 4)) - (ctx.today.slice(5, 7) === '01' ? 1 : 0);   // in January, the year that just ended
   const sheet = ctx.ss.getSheetByName(TAB.categories);
   const lastCol = sheet.getLastColumn(), lastRow = sheet.getLastRow();
   const months = (vals) => vals.map((h) => (h instanceof Date ? Utilities.formatDate(h, ctx.tz, 'yyyy-MM') : ''));
@@ -667,10 +692,10 @@ function lastAlertTime_(log, key) {
 }
 
 function inQuietHours_(spec) {
-  const m = /(\d+)\D+(\d+)/.exec(String(spec || ''));
+  const m = quietHours(spec);
   if (!m) return false;
   const h = Number(Utilities.formatDate(new Date(), SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'H'));
-  const from = Number(m[1]), to = Number(m[2]);
+  const from = m[0], to = m[1];
   return from > to ? (h >= from || h < to) : (h >= from && h < to);
 }
 
@@ -762,7 +787,7 @@ function loadContext_() {
     accounts.push({
       id: String(a[R('Account Id')] || ''), name,
       number: String(a[R('Account #')] || '').trim(), institution: String(a[R('Institution')] || '').trim(), type,
-      group: String(a[R('Group')] || '').trim(),
+      group: String(a[R('Group')] || '').trim() || defaultGroup(type, liability),
       hidden: /^(hide|true|yes|x)$/i.test(String(a[R('Hide')] || '').trim()),
       balance: liability ? -Math.abs(raw) : raw,
       updated: key(a[R('Last Update')]),
@@ -860,6 +885,22 @@ function merchantKey(desc) {
 }
 
 function isManual(a) { return a.id.indexOf('manual:') === 0 || (!a.institution && !a.number); }
+
+/** "22 to 7", "22:00 to 7:00" or "10 PM to 7 AM" -> [22, 7]; null when there are no two times. */
+function quietHours(spec) {
+  const found = [...String(spec || '').matchAll(/(\d{1,2})(?::\d{2})*\s*([ap])?/gi)].slice(0, 2)
+    .map((m) => (m[2] ? Number(m[1]) % 12 + (/p/i.test(m[2]) ? 12 : 0) : Number(m[1])));
+  return found.length === 2 ? found : null;
+}
+
+/** The group for an account that has none on the Accounts tab. Same rule as the app. */
+function defaultGroup(type, liability) {
+  if (/credit/.test(type)) return 'Credit cards';
+  if (/loan|mortgage/.test(type)) return 'Loans';
+  if (/invest|brokerage|retire/.test(type)) return 'Investments';
+  if (/depository|checking|savings|cash/.test(type)) return 'Cash';
+  return liability ? 'Liabilities' : 'Other';
+}
 
 /** Same rules as the app: exact copies are safe; anything that differs (including two different notes) goes to review. */
 function findDuplicates(txns) {
@@ -1167,7 +1208,10 @@ function usualAmount(amounts) {
   return a[Math.floor(a.length / 2)];
 }
 
-/** New charges since the watermark: large ones, and first-ever merchants. */
+/**
+ * New charges since the watermark: large ones, and first-ever merchants. Charges more than two weeks
+ * old are left out: they come from a newly linked or reconnected account, dozens at a time.
+ */
 function newChargeAlerts(txns, watermark, opts) {
   const seenBefore = new Set();
   const fresh = [];
@@ -1184,6 +1228,7 @@ function newChargeAlerts(txns, watermark, opts) {
     const k = merchantKey(t.desc);
     const known = seenBefore.has(k);
     seenBefore.add(k);
+    if (opts.today && daysBetween(t.date, opts.today) > 14) return;
     // Regular bills are expected, unless this one is far above its usual amount.
     if (opts.recurring.has(k) && Math.abs(t.amount) <= opts.recurring.get(k) * 1.5) return;
     if (Math.abs(t.amount) >= opts.large) large.push(t);
@@ -1304,20 +1349,33 @@ function settingParts(v) {
   return String(v || '').split(';').map((p) => p.split('=').map((x) => x.trim())).filter((p) => p.length === 3 && p.every(Boolean));
 }
 
+/** "Travel = 1234 = 2,000; …" -> [{ name, digits, target }]. Same rule as the app (`parseTargets`): an amount that isn't a number counts as 0. */
+function savingsTargets(v) {
+  return String(v || '').split(';').map((p) => p.split('=').map((x) => x.trim())).filter((p) => p.length >= 3 && p[0] && /^\d{3,}$/.test(p[1]))
+    .map((p) => ({ name: p[0], digits: p[1], target: Number(p[2].replace(/[$,%\s]/g, '')) || 0 }));
+}
+
 /**
- * Names of the spending categories paid from savings: the category or its group has the same name as a
- * savings target (such as Travel). Their budget is money set aside, not spending. Same rule as the app (`fundOf`).
+ * The spending categories paid from savings, as a Map of category name to target name: the category or its
+ * group has the same name as a savings target (such as Travel). Their budget is money set aside, not spending.
+ * Same rule as the app (`fundOf`).
  */
 function paidFromSavings(categories, targets) {
   const low = (v) => String(v || '').trim().toLowerCase();
-  const names = new Set(settingParts(targets).filter((p) => /^\d{3,}$/.test(p[1])).map((p) => low(p[0])));
-  return new Set(categories.filter((c) => !c.hidden && /expense/i.test(c.type) && (names.has(low(c.name)) || names.has(low(c.group)))).map((c) => c.name));
+  const list = savingsTargets(targets), out = new Map();
+  categories.filter((c) => !c.hidden && /expense/i.test(c.type)).forEach((c) => {
+    const t = list.find((x) => low(x.name) === low(c.name) || low(x.name) === low(c.group));
+    if (t) out.set(c.name, t.name);
+  });
+  return out;
 }
 
 /** Every number in the monthly email. `month` is 'YYYY-MM'. Balances are today's. */
 function monthlySummary(ctx, month) {
   const set = ctx.settings;
-  const types = new Map(ctx.categories.map((c) => [c.name.trim(), c]));
+  // The exact name first; a name that differs only by spaces still finds its category.
+  const exact = new Map(ctx.categories.map((c) => [c.name, c])), trimmed = new Map(ctx.categories.map((c) => [c.name.trim(), c]));
+  const types = { get: (name) => exact.get(name) || trimmed.get(String(name).trim()) };
   const aside = paidFromSavings(ctx.categories, set['Monthly summary: savings targets']);
   const year = month.slice(0, 4);
   const spentBy = new Map(), asideBy = new Map();
@@ -1325,14 +1383,14 @@ function monthlySummary(ctx, month) {
   ctx.txns.forEach((t) => {
     if (t.date.slice(0, 4) !== year || t.date.slice(0, 7) > month) return;
     const inMonth = t.date.slice(0, 7) === month;
-    const c = types.get(t.category.trim());
+    const c = types.get(t.category);
     if (!c) { if (inMonth) { loose++; looseTotal += t.amount; } return; }
     if (c.hidden) return;
     if (/income/i.test(c.type)) { yearNet += t.amount; if (inMonth) income += t.amount; }
     else if (/expense/i.test(c.type)) {
       yearNet += t.amount;
       if (inMonth && aside.has(c.name)) {
-        const g = c.group || c.name.trim();
+        const g = aside.get(c.name);
         asideSpent -= t.amount; asideBy.set(g, (asideBy.get(g) || 0) - t.amount);
       } else if (inMonth) { spending -= t.amount; spentBy.set(c, (spentBy.get(c) || 0) - t.amount); }
     }
@@ -1351,13 +1409,12 @@ function monthlySummary(ctx, month) {
   const digits = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
   const sum = (list) => list.reduce((s, a) => s + a.balance, 0);
   // Money moved into a savings account: bank transfers in, less transfers back out. Trades and card payments don't count.
-  const targets = settingParts(set['Monthly summary: savings targets']).map(([name, d, amount]) => {
+  const targets = savingsTargets(set['Monthly summary: savings targets']).map(({ name, digits: d, target }) => {
     const moves = ctx.txns.filter((t) => t.date.slice(0, 7) === month && t.number.replace(/\D/g, '').endsWith(d) &&
-      /transfer/i.test((types.get(t.category.trim()) || {}).type || '') && !/brokerage|credit card/i.test(t.category));
+      /transfer/i.test((types.get(t.category) || {}).type || '') && !/brokerage|credit card/i.test(t.category));
     const put = moves.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
     const out = -moves.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0);
-    const target = Number(amount.replace(/[$,]/g, ''));
-    return { name, digits: d, target, put, out, added: put - out, met: put - out >= target - 0.005, found: byDigits(d).length > 0 };
+    return { name, digits: d, target, put, out, added: put - out, met: put - out >= target - 0.5, found: byDigits(d).length > 0 };
   });
   const cards = live.filter((a) => /credit card/i.test(a.group));
   const used = new Set();

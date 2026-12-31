@@ -276,8 +276,9 @@ window.Insights = (() => {
     const next = addMonths(month, 1);
     const due = [], soon = [], paid = [];
     for (const b of md.bills) {
-      // A bill that also skipped last month has probably been cancelled.
-      if (b.per[addMonths(month, -1)] || b.per[month]) {
+      // A bill that also skipped last month has probably been cancelled, unless last month's was paid early.
+      const last = addMonths(month, -1);
+      if (b.per[last] || b.per[month] || !unpaidDates(b, last).length) {
         for (const date of unpaidDates(b, month)) due.push({ ...b, date, late: daysBetween(date, today) > 5 });
       }
       for (const date of unpaidDates(b, next)) if (daysBetween(today, date) <= 14) soon.push({ ...b, date, late: false });
@@ -326,14 +327,17 @@ window.Insights = (() => {
       let toCome = billsLeft, reserved = billsLeft;
       if (isFixed(c.name)) {
         // A fixed bill the merchant check can't see (a check, a changing name): expect the usual amount.
-        if (!billsLeft && Math.abs(spent) < 1 && day < dim) {
+        // Not when a known bill already covers this month, such as one paid a few days early.
+        const covered = md.bills.some((b) => b.category === c.name && !unpaidDates(b, month).length);
+        if (!billsLeft && !covered && Math.abs(spent) < 1 && day < dim) {
           toCome = reserved = Math.max(0, median(recent.slice(-3).map((m) => spentIn(md, c.name, m))));
         }
       } else {
         const row = everyday.get(c.name) || {};
         const usual = Math.max(0, median(recent.map((m) => sum(row[m] || []))));
-        // A one-off purchase bigger than a usual month is counted once, not repeated at that pace.
-        const paced = Math.max(0, sum((row[month] || []).filter((v) => !recent.length || v <= Math.max(usual, 50))));
+        // A one-off purchase bigger than a usual month is counted once, not repeated at that pace,
+        // and neither is the refund of one.
+        const paced = Math.max(0, sum((row[month] || []).filter((v) => !recent.length || Math.abs(v) <= Math.max(usual, 50))));
         const pace = (paced / day) * (dim - day);
         toCome += recent.length ? part * pace + (1 - part) * usual * (1 - part) : pace;
       }
