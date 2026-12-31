@@ -125,6 +125,12 @@ window.Insights = (() => {
       // A cut-off name joins the full one only when there is a single candidate.
       if (cut.has(k) && rest.length && !to.has(k) && rest.every((l) => l.startsWith(rest[0]))) to.set(k, rest[0]);
     });
+    // Zelle names are typed by hand: long ones that differ by a single letter are one payee.
+    const typed = keys.filter((k) => /^zelle.{15,}$/.test(k));
+    typed.forEach((k, i) => {
+      const twin = typed.slice(0, i).find((o) => o.length === k.length && [...o].filter((ch, n) => ch !== k[n]).length === 1);
+      if (twin && !to.has(k)) to.set(k, twin);
+    });
     const end = (k) => { const seen = new Set(); while (to.has(k) && !seen.has(k)) { seen.add(k); k = to.get(k); } return k; };
     const out = new Map();
     all.forEach((k, d) => { const e = end(k); out.set(d, { key: e, name: names.get(e) }); });
