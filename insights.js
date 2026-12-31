@@ -32,7 +32,10 @@ window.Insights = (() => {
   // Payment services with many payees behind one name keep the whole description.
   const MANY = /^(?:paypal|venmo|zelle|cash app|check|a|atm|debit|purchase|payment|transfer)$/i;
   function vendorName(desc) {
-    const full = String(desc).trim(), rest = full.replace(SERVICE, '');
+    const full = String(desc).trim().replace(/^x ?\d{4}[a-z]?\s+(?=\S)/i, '');   // a store number in front
+    let rest = full.replace(SERVICE, '');
+    // Toast adds the location after a dash: "Tst* Sunny Diner - Reno".
+    if (/^\s*(?:tst|par)\s*\*/i.test(full)) rest = rest.replace(/^([^,]{4,}?)\s*-\s+[^,]*/, '$1');
     const text = rest === full ? full : rest[0].toUpperCase() + rest.slice(1);
     const parts = text.split(',').map((p) => p.trim());
     let head = parts[0];
@@ -48,34 +51,77 @@ window.Insights = (() => {
       if (cut) head = cut[1];
     }
     // Order, store and phone numbers at the end.
-    const name = head.replace(/\*/g, ' ').replace(/([a-z]{4})#/gi, '$1 #').split(/\s+/).filter((w, i) => i === 0 || !/\d|x-x|www\.|\.com\/|^amzn/i.test(w)).join(' ').replace(/[\s*#:-]+$/, '');
+    const name = head.replace(/\*/g, ' ').replace(/([a-z]{4})#/gi, '$1 #').split(/\s+/).filter((w, i) => i === 0 || !/\d|x-x|www\.|\.com\/|^amzn|^[a-z][a-z-]*\.[a-z][a-z-]{2,}$/i.test(w)).join(' ').replace(/[\s*#:-]+$/, '');
     return name.replace(/[^A-Za-z0-9]/g, '').length >= 3 ? name : text;
   }
   function vendorKey(desc) {
-    const name = vendorName(desc).toLowerCase().replace(/^www[. ]/, '').replace(/[. ]com$/, '');
+    const name = vendorName(desc).toLowerCase().replace(/^www[. ]/, '').replace(/[ ,]+(?:inc|llc|ltd)\.?$/, '').replace(/[. ]com$/, '');
     return name.replace(/[^a-z0-9&]/g, '') || merchantKey(desc) || String(desc);
   }
 
-  // Joins the spellings that only make sense side by side. Some card charges cut the name at 11
-  // letters ("Sunny Candl"), and some refunds run the city onto it ("Sunny Candles Reno").
-  // Returns description -> { key, name }.
+  // National chains that bill under several names. [pattern on the cleaned name, name to show]
+  const CHAINS = [
+    [/^wholefds\b|^whole foods\b/i, 'Whole Foods'], [/^starbucks\b/i, 'Starbucks'], [/^shell(?: oil.*)?$/i, 'Shell'],
+    [/^chipotle\b/i, 'Chipotle'], [/^panda express\b/i, 'Panda Express'], [/^five guys\b/i, 'Five Guys'],
+    [/^costco (?:whse|wholesale)\b/i, 'Costco'], [/^(?:www )?costco(?:[. ]com)?$/i, 'Costco.com'], [/^nordstrom(?:\.com| direct.*)?$/i, 'Nordstrom'],
+    [/^target(?:\.com| plus| t)?$/i, 'Target'], [/^hudson(?: st| news)?$/i, 'Hudson'],
+    [/^amazon (?:mktpl|mark\b|marketplace)/i, 'Amazon Marketplace'], [/^amazon(?:\.com| reta).*$/i, 'Amazon.com'], [/^amazon groce/i, 'Amazon Grocery'],
+  ];
+  const letters = (t) => String(t).toLowerCase().replace(/[^a-z]/g, '');
+  const SAME_COMPANY = /^(?:market|stores?|shop(?:use?)?|online(?:uc)?|ecomm(?:erce)?)$/;
+
+  // Joins the spellings that only make sense side by side. Card networks send a 25-letter name, a
+  // 13-letter city and a state; depending on the bank the name is cut at 11, 22, 23 or 25 letters,
+  // or the city is run onto it ("Sunny Candles Reno NV"). Returns description -> { key, name }.
   function vendorIndex(descs) {
-    const all = new Map(), cities = new Set(), cut = new Set(), names = new Map();
-    for (const d of descs) {
-      if (all.has(d)) continue;
-      const key = vendorKey(d), name = vendorName(d), parts = String(d).split(',').map((p) => p.trim());
+    const list = [...new Set(descs)], cities = new Set();
+    for (const d of list) {
+      const p = String(d).split(',').map((x) => x.trim());
+      if (p.length === 3 && STATES.includes(p[2].toUpperCase()) && /^[a-z .'-]{4,}$/i.test(p[1])) cities.add(letters(p[1]));
+      // "Santa Claritaca": a 13-letter city with the state stuck on.
+      if (p.length === 2 && p[1].length === 15 && /^[a-z .'-]+$/i.test(p[1]) && STATES.includes(p[1].slice(-2).toUpperCase())
+        && !letters(p[1]).startsWith(letters(p[0].replace(SERVICE, '')).slice(0, 5))) cities.add(letters(p[1].slice(0, 13)));
+    }
+    // The name alone, when the city was run onto it. cut = the name filled its column.
+    const split = (d) => {
+      const raw = String(d).trim(), p = raw.split(',').map((x) => x.trim());
+      if (MANY.test(p[0])) return { text: raw, cut: false };
+      const tail = letters(raw.slice(25));
+      if (!raw.slice(0, 25).includes(',') && ((STATES.includes(tail.slice(-2).toUpperCase()) && cities.has(tail.slice(0, -2))) || /^gosq\.com/i.test(raw.slice(25)))) return { text: raw.slice(0, 25).trim(), cut: true };
+      const m = /^([^,]+?)(?:,?\s+([a-z]{2})|,\s*[a-z]{1,2},?\s+credit)$/i.exec(raw);
+      if (m && (!m[2] || STATES.includes(m[2].toUpperCase()))) {
+        const words = m[1].split(/\s+/);
+        for (let n = Math.min(3, words.length - 1); n > 0; n--) {
+          if (cities.has(letters(words.slice(-n).join('')))) { const text = words.slice(0, -n).join(' '); return { text, cut: text.length >= 22 }; }
+        }
+      }
+      const n = p[0].length;
+      const first = vendorName(raw);
+      const whole = p.length > 1 && letters(first).slice(-3) === letters(p[0]).slice(-3);   // nothing was dropped from the end
+      return { text: raw, cut: whole && (n === 22 || n === 23 || (first.length === 11 && /^x-x/i.test(p[1]) && !/\.com$/i.test(first))) || (p.length === 1 && first.length === 16) };
+    };
+    const all = new Map(), cut = new Set(), names = new Map();
+    for (const d of list) {
+      const { text, cut: isCut } = split(d);
+      let name = vendorName(text);
+      if (isCut) name = name.replace(/\s+(?:in|ll)$/i, '');
+      const chain = CHAINS.find(([re]) => re.test(name));
+      if (chain) name = chain[1];
+      const key = chain ? letters(name) : vendorKey(name) || vendorKey(d);
       all.set(d, key);
       if (!names.has(key)) names.set(key, name);
-      if (name.length === 11 && /^x-x/i.test(parts[1] || '') && !/\.com$/i.test(name)) cut.add(key);
-      if (parts.length === 3 && STATES.includes(parts[2].toUpperCase()) && /^[a-z .'-]{4,}$/i.test(parts[1])) cities.add(parts[1].toLowerCase().replace(/[^a-z]/g, ''));
+      if (isCut && !chain) cut.add(key);
     }
     const keys = [...names.keys()].sort(), to = new Map();
     keys.forEach((k, i) => {
       if (k.length < 5) return;
-      const longer = [];
-      for (let j = i + 1; j < keys.length && keys[j].startsWith(k); j++) longer.push(keys[j]);
       const rest = [];
-      for (const l of longer) { if (cities.has(l.slice(k.length))) { if (!to.has(l)) to.set(l, k); } else rest.push(l); }
+      for (let j = i + 1; j < keys.length && keys[j].startsWith(k); j++) {
+        const l = keys[j], more = l.slice(k.length);
+        const place = cities.has(more) || (more.length >= (cut.has(l) ? 6 : 8) && [...cities].some((c) => c.startsWith(more)))
+          || (k.length >= 10 && more.length === 2 && STATES.includes(more.toUpperCase()));
+        if (place || SAME_COMPANY.test(more)) { if (!to.has(l)) to.set(l, k); } else rest.push(l);
+      }
       // A cut-off name joins the full one only when there is a single candidate.
       if (cut.has(k) && rest.length && !to.has(k) && rest.every((l) => l.startsWith(rest[0]))) to.set(k, rest[0]);
     });
@@ -120,6 +166,7 @@ window.Insights = (() => {
   const spentIn = (md, name, m) => (md.byCat.get(name) || {})[m] || 0;
   const totalIn = (md, m) => { let s = 0; for (const row of md.byCat.values()) s += row[m] || 0; return s; };
   const budgetOf = (md, name, m) => { const c = md.cats.get(name); return (c && c.budgets && c.budgets[m]) || 0; };
+  const totalBudget = (md, m) => sum(expenseCats(md).map((c) => budgetOf(md, c.name, m)));
   const expenseCats = (md) => [...md.cats.values()].filter((c) => !c.hidden && /expense/i.test(c.type));
 
   // Merchants charging once or twice a month in at least 3 of the last 4 full months.
@@ -239,9 +286,14 @@ window.Insights = (() => {
     return { month, day, dim, rows, budget, spent, projected: total('projected'), reserved, safe: budget - spent - reserved, cum, bills: list };
   }
 
-  // One month against another month, the average of recent months, or the budget.
-  // The current month is compared through the same day, so a half month isn't set against a full one.
+  // The months of a year that are loaded, up to this month.
+  const yearMonths = (md, y) => md.months.filter((m) => m.startsWith(y));
+  const yearsOf = (md) => [...new Set(md.months.map((m) => m.slice(0, 4)))];
+
+  // One month (or a year, 'YYYY') against another, the average of recent months, or the budget.
+  // The current one is compared through the same day, so a half month isn't set against a full one.
   function compare(md, month, against, by) {
+    if (month.length === 4) return compareYear(md, month, against, by);
     const partial = month === md.month && Number(md.today.slice(8, 10)) < daysInMonth(month);
     const through = partial && against !== 'budget' ? Number(md.today.slice(8, 10)) : 31;
     let base = [];
@@ -249,33 +301,57 @@ window.Insights = (() => {
     if (against === 'year') base = [addMonths(month, -12)];
     if (against === 'avg') base = md.months.filter((m) => m < month).slice(-6);
     base = base.filter((m) => md.months.includes(m));
+    const inDays = (d) => Number(d.slice(8, 10)) <= through;
+    const c = compareRows(md, by, (d) => d.slice(0, 7) === month && inDays(d), (d) => base.includes(d.slice(0, 7)) && inDays(d), base.length, against === 'budget' ? [month] : []);
+    return { ...c, base, through: through < 31 ? through : 0, ok: against === 'budget' || base.length > 0 };
+  }
+
+  function compareYear(md, y, against, by) {
+    const months = yearMonths(md, y), prev = String(Number(y) - 1);
+    const toDate = y === md.month.slice(0, 4) && md.today.slice(5) < '12-31' ? md.today.slice(5) : '';
+    if (against === 'budget') {
+      // Months without a budget are left out on both sides. This month counts with its full budget.
+      const base = months.filter((m) => totalBudget(md, m) > 0);
+      return { ...compareRows(md, by, (d) => base.includes(d.slice(0, 7)), () => false, 1, base), base, through: 0, toDate, ok: base.length > 0 };
+    }
+    const base = yearMonths(md, prev);
+    const inDays = (d) => !toDate || d.slice(5) <= toDate;
+    // A year that isn't loaded from January can't be set against a full one.
+    const c = compareRows(md, by, (d) => d.startsWith(y), (d) => d.startsWith(prev) && inDays(d), 1, []);
+    return { ...c, base, through: 0, toDate, ok: base[0] === `${prev}-01` };
+  }
+
+  // Spending by category or merchant in two periods. Budget months, if any, fill the second one.
+  function compareRows(md, by, isNow, isWas, share, budgetMonths) {
     const rows = new Map();
     const row = (key, name) => { if (!rows.has(key)) rows.set(key, { key, name, now: 0, was: 0 }); return rows.get(key); };
     for (const t of md.expenses) {
-      const m = t.date.slice(0, 7);
-      const isNow = m === month;
-      if (!isNow && !base.includes(m)) continue;
-      if (Number(t.date.slice(8, 10)) > through) continue;
-      const r = by === 'merchant' ? row(md.vendor(t.desc).key, md.vendor(t.desc).name) : row(t.category, t.category);
-      if (isNow) r.now -= t.amount; else r.was -= t.amount / base.length;
+      const now = isNow(t.date);
+      if (!now && !isWas(t.date)) continue;
+      const v = by === 'merchant' ? md.vendor(t.desc) : { key: t.category, name: t.category };
+      const r = row(v.key, v.name);
+      if (now) r.now -= t.amount; else r.was -= t.amount / share;
     }
-    if (against === 'budget') for (const c of expenseCats(md)) { const b = budgetOf(md, c.name, month); if (b) row(c.name, c.name).was = b; }
+    for (const m of budgetMonths) for (const c of expenseCats(md)) { const b = budgetOf(md, c.name, m); if (b) row(c.name, c.name).was += b; }
     const list = [...rows.values()].map((r) => ({ ...r, diff: r.now - r.was })).filter((r) => Math.abs(r.now) >= 0.5 || Math.abs(r.was) >= 0.5)
       .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
-    return { rows: list, now: sum(list.map((r) => r.now)), was: sum(list.map((r) => r.was)), base, through: through < 31 ? through : 0,
-      ok: against === 'budget' || base.length > 0 };
+    return { rows: list, now: sum(list.map((r) => r.now)), was: sum(list.map((r) => r.was)) };
   }
 
-  // Up to 12 months for one category, one merchant, or all spending.
-  function trend(md, target) {
-    const months = md.months.slice(-12);
+  // One category, one merchant, or all spending. span: '' = the last 12 months, 'YYYY' = that year,
+  // 'YYYY-MM' = that month, charted among the 12 months around it. `txns`, `total` and `merchants`
+  // cover only the span; the chart and the averages cover every month in `points`.
+  function trend(md, target, span = '') {
+    const at = span.length === 7 ? md.months.indexOf(span) : -1;
+    const months = span.length === 4 ? yearMonths(md, span) : at >= 0 && at < md.months.length - 12 ? md.months.slice(Math.max(0, at - 11), Math.max(0, at - 11) + 12) : md.months.slice(-12);
     const mine = (t) => (target.merchant ? md.vendor(t.desc).key === target.merchant : target.cat ? t.category === target.cat : true);
-    const txns = md.expenses.filter((t) => mine(t) && t.date.slice(0, 7) >= months[0]);
+    const charted = md.expenses.filter((t) => mine(t) && t.date.slice(0, 7) >= months[0] && t.date.slice(0, 7) <= months[months.length - 1]);
+    const txns = at >= 0 ? charted.filter((t) => t.date.startsWith(span)) : charted;
     const spent = {};
-    for (const t of txns) spent[t.date.slice(0, 7)] = (spent[t.date.slice(0, 7)] || 0) - t.amount;
+    for (const t of charted) spent[t.date.slice(0, 7)] = (spent[t.date.slice(0, 7)] || 0) - t.amount;
     const points = months.map((m) => ({
       month: m, spent: spent[m] || 0,
-      budget: target.merchant ? 0 : target.cat ? budgetOf(md, target.cat, m) : sum(expenseCats(md).map((c) => budgetOf(md, c.name, m))),
+      budget: target.merchant ? 0 : target.cat ? budgetOf(md, target.cat, m) : totalBudget(md, m),
     }));
     // The month in progress isn't a full month, so it stays out of the averages until its last day.
     const full = points.filter((p) => p.month < md.month || Number(md.today.slice(8, 10)) === daysInMonth(md.month));
@@ -292,7 +368,7 @@ window.Insights = (() => {
       }
     }
     return {
-      points, txns, full: full.length, average: mean(values),
+      points, txns, name: target.merchant && charted.length ? md.vendor(charted[0].desc).name : '', total: -sum(txns.map((t) => t.amount)), full: full.length, average: mean(values),
       high: full.slice().sort((a, b) => b.spent - a.spent)[0] || null,
       over: full.filter((p) => p.budget && p.spent >= p.budget + 10).length, budgeted: full.filter((p) => p.budget).length,
       fits, covers: values.filter((v) => v <= fits).length,
@@ -354,5 +430,5 @@ window.Insights = (() => {
     return out.filter((p) => p.month >= oldest.slice(0, 7)).map((p) => ({ ...p, net: p.assets - p.debts }));
   }
 
-  return { START, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, model, bills, forecast, compare, trend, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  return { START, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();

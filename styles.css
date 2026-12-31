@@ -643,6 +643,8 @@ button.acct-row { font: inherit; color: inherit; }
 .hero.photo-insights .big .small { letter-spacing: 0; }
 .ins-nav .seg { display: flex; margin-bottom: 14px; }
 .ins-nav .seg button { flex: 1 1 auto; padding: 7px 4px; white-space: nowrap; }
+.ins-span .seg { display: flex; margin-bottom: 14px; }
+.ins-span .seg button { flex: 1 1 0; white-space: nowrap; }
 .ins-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .ins-card { padding: 14px 16px; }
 .ins-card > .small { margin-top: 8px; }

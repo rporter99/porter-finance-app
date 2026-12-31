@@ -98,7 +98,7 @@ The budget columns for the new year were added on December 28 as a copy of the o
 
 **The Insights forecast looks off.** Categorize the month's transactions first; uncategorized ones aren't counted (the total left out is shown at the bottom of Forecast). In the first days of a month the forecast leans on your usual month, so it settles as the month goes on.
 
-**"Last year" is missing on Compare.** It appears only when the same month a year earlier is loaded, which starts in January 2027.
+**Last year is missing on Compare, Trends or Net worth.** Insights starts at January 2026, so a year before appears from January 2027.
 
 ## Cleaning the public repo
 

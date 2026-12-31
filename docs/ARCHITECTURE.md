@@ -49,8 +49,8 @@ Tap a transaction → panel opens with its category list → choose a category �
 
 - **Forecast**: regular bills count at their usual amount. A bill is a merchant charging once or twice a month in at least 3 of the last 4 full months. Everyday spending blends this month's pace with a usual month (the median of the last 6 full months) and trusts the pace more as the month goes on. A purchase bigger than a usual month counts once. On the last day of the month the total is only what was spent, and bills that haven't posted are listed separately.
 - **Safe to spend**: the month's budget, less what's spent and the bills still to come.
-- **Compare**: the current month is compared through the same day of the other month. Against the budget, it is set against the full month's budget.
-- **Trends**: up to 12 months. "Budget that fits" is an amount that would have covered about three out of four full months.
+- **Compare**: the current month is compared through the same day of the other month. Against the budget, it is set against the full month's budget. A year is compared with the year before through the same date, or with the budget of the months so far (this month counts with its full budget).
+- **Trends**: one month, a year, or the last 12 months (`trend(md, target, span)`). The chart and averages cover the charted months; the vendor and transaction lists cover only the chosen period, or a tapped month. "Budget that fits" is an amount that would have covered about three out of four full months.
 - **Year**: finished months as they were, this month's forecast, then an average month (last 12 full months) for the rest.
 - **Net worth**: the last balance in each month from Balance History, and live balances for the current month. An account added partway counts at its first balance before that.
 
