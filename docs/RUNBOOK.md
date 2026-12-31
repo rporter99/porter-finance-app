@@ -35,6 +35,12 @@ Deleting the icon throws away everything in "What is stored on the phone" (see `
 
 Settings live on the **Automation Settings** tab (column B). Each row's column C explains it.
 
+**Automation → Email me a sample monthly summary** sends the month so far to the script's owner only.
+
+## Every January
+
+The budget columns for the new year were added on December 28 as a copy of the old year. Change any amounts on Categories, then set the year on the Yearly Budget tab and the year and month on the Monthly Budget tab.
+
 ## Automation Settings reference
 
 | Setting | Meaning |
@@ -48,6 +54,13 @@ Settings live on the **Automation Settings** tab (column B). Each row's column C
 | Budget pacing days | Days of the month to check whether categories are on pace to go over |
 | Quiet account alert (days) | A busy card with no new transactions for this many days while its balance still updates |
 | Ignore accounts for connection alerts | Last-4 digits or exact names to leave out |
+| Monthly summary emails | Who gets the monthly email, comma-separated. Blank turns it off |
+| Monthly summary day | Day of the month last month's summary goes out (default 3, so late charges have posted) |
+| Monthly summary: overspent minimum ($) | Categories over budget by at least this much are listed; the rest are one total line |
+| Monthly summary: savings accounts / travel account | Last digits of those accounts |
+| Monthly summary: savings targets | `Name = last digits = monthly amount`, separated by semicolons |
+| Monthly summary: card allowances | `Name = allowance category = last digits of that person's cards`, people separated by semicolons |
+| Create next year's budget | Yes/No. On December 28, adds next year's 12 budget columns |
 | Backups to keep / Quiet hours / Also email alerts | Housekeeping |
 | Photo: Accounts / Budget / Transactions / Connections | Optional direct https image links for the header photos ("Connections" is the To do tab) |
 | Fixed bill categories | Optional, comma-separated category names. These are left out of the Budget "Everyday" chart and get Paid / Not paid yet instead of a pace check. Blank = the app guesses (mortgage, rent, insurance, utilities, phone, internet, subscriptions, loans, giving, tax…) |
@@ -58,13 +71,19 @@ Settings live on the **Automation Settings** tab (column B). Each row's column C
 
 **A bank shows "Needs a fix" / "Check".** Tiller's connection to that bank needs you. To do → tap **Fix** next to the bank (or the bank under Check) → Open Tiller Console → Refresh or Fix. The app can't do this part; Tiller has no API and banks require a human for re-approval.
 
-**A card's balance updates but no new transactions arrive.** The bank feed is stuck even though the connection looks healthy. Refresh the bank in the Tiller Console; if it stays stuck, ask Tiller support to refresh that account. The automation sends a "No new … transactions since …" alert after 5 days (adjustable).
+**A card's balance updates but no new transactions arrive.** The bank feed is stuck even though the connection looks healthy. Refresh the bank in the Tiller Console; if it stays stuck, ask Tiller support to refresh that account. The automation sends a "No new … transactions since …" alert after 5 days (adjustable) and repeats it weekly. The monthly email also warns that spending may be missing. To fill the gap, download the card's transactions from the bank as a CSV and add them to Transactions.
 
-**Hundreds of old transactions reappear after a reconnect.** Tiller re-downloaded history with new IDs. The automation removes them within the hour (copies saved on Removed Duplicates). To check what was removed, filter that tab by the "Removed on" column.
+**Hundreds of old transactions reappear after a reconnect.** Tiller re-downloaded history with new IDs. The automation removes them on its next hourly run (copies saved on Removed Duplicates); a very large batch can take a few runs. Refunds that come back with different wording are caught too. To check what was removed, filter that tab by the "Removed on" column.
 
 **Budget tabs in the sheet show $0 actuals.** A formula points at a tab that no longer exists. Find it with Edit → Find and replace (search the old tab name across all sheets) and repoint it to Transactions.
 
 **Recent alerts repeat or linger.** Repeats of one alert collapse to the newest; bill alerts disappear once the bill posts; quiet-account alerts disappear once new transactions arrive. Anything else can be swiped away. If one truly looks wrong, check its Key on the Alerts tab.
+
+**A real charge keeps being removed as a duplicate.** Type anything in its Note on Transactions. The re-import cleanup never removes a row with a note.
+
+**"Automation is not finishing" alert.** Google cut off two or more hourly runs, so some checks were skipped. Extensions → Apps Script → Executions shows how long runs take; a normal one takes seconds.
+
+**The monthly email didn't arrive.** Check spam, then the addresses on Automation Settings. The script sends once per month, on the first morning run on or after the chosen day.
 
 **Something was deleted that shouldn't have been.** Every row the app or automation removes is on the **Removed Duplicates** tab with all its columns; copy it back to Transactions. Daily backups of the whole sheet are in the Drive folder named in Automation Settings.
 

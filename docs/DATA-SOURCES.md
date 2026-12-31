@@ -12,7 +12,7 @@ Everything the app shows comes from one Google Sheet maintained by Tiller, plus 
 | **Balance History** | Dated balances per account | Used for the net-worth change this month and for savings-goal pace (balance ~90 days ago). |
 | **Alerts** | Written by the automation: When, Type, Title, Message, Key | Shown under "Recent alerts" on the To do tab for 7 days; repeats collapse to the newest; resolved bill/quiet alerts are hidden. |
 | **Suggested Rules** | AutoCat suggestions from the automation | Approve adds a row to AutoCat and categorizes matching uncategorized transactions. |
-| **Automation Settings** | Setting / Value pairs | Thresholds for the automation, the ignore list for connection alerts, and optional header photo links. |
+| **Automation Settings** | Setting / Value pairs | Thresholds for the automation, the ignore list for connection alerts, the monthly summary's recipients, accounts and targets, and optional header photo links. |
 | **Goals** | Goal, Target, Target Date (YYYY-MM), Account #, Account | Created by the app on first save. |
 | **AutoCat** | Tiller's own rules | Read only for its headings when approving a suggestion. |
 
@@ -39,9 +39,12 @@ Tiller ignores extra columns and tabs.
 ## What the automation writes (Apps Script)
 
 - **Alerts** tab: one row per alert, with a Key used to avoid repeats.
-- **Removed Duplicates** tab: full copies of any rows it deletes (exact duplicates and re-imported duplicates).
+- **Transactions** tab: deletes exact duplicates, re-imported duplicates and re-imported refunds with changed wording. Rows with a Note are never removed as re-imports. If another row is hit because Tiller filled the sheet at the same moment, it is put back at the bottom.
+- **Removed Duplicates** tab: one full copy of each row it deletes. Repeated copies are cleared on Mondays.
+- **Categories** tab: on December 28, next year's 12 budget columns, copied from this year.
 - **Suggested Rules** tab: weekly AutoCat suggestions.
 - Daily backups of the whole spreadsheet to a Drive folder.
+- One email a month with last month's summary, to the addresses on Automation Settings. The script also keeps a few markers in its Script Properties (last month sent, unfinished runs, newest charge seen).
 
 ## What is stored on the phone
 

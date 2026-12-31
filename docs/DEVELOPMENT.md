@@ -32,7 +32,7 @@ For screenshots without a visible browser, headless Chrome works: `--headless=ne
 ## Checks before publishing
 
 - **Syntax**: `app.js`, `demo-data.js` and `Automation.gs` must parse. On the Mac without Node, this works: `osascript -l JavaScript -e "new Function($.NSString.stringWithContentsOfFileEncodingError('app.js',4,null).js)"`.
-- **Automation logic**: the pure functions at the bottom of `Automation.gs` (duplicates, re-imports, near-duplicates, bills, pacing, connections, quiet accounts, rules) are exercised by a small JXA test script that loads that section and asserts expected results. Keep the "Pure logic below" marker in place; the tests depend on it.
+- **Automation logic**: the pure functions at the bottom of `Automation.gs` (duplicates, re-imports, near-duplicates, bills, pacing, connections, quiet accounts, rules, reworded refunds, the monthly summary's numbers and layout) are exercised by a small JXA test script that loads that section and asserts expected results. Keep the "Pure logic below" marker in place; the tests depend on it.
 - **Demo walk-through**: every screen, open and close each panel, one category change, one split, one goal save, one manual value, the review queue to the end.
 - Bump `CACHE` in `sw.js`.
 
@@ -61,6 +61,13 @@ For screenshots without a visible browser, headless Chrome works: `--headless=ne
 ## Apps Script changes
 
 Edit `apps-script/Automation.gs` in the repo, run the JXA tests, then paste the whole file into the sheet's script editor and run `setup` if settings rows or triggers changed. New settings go in the `SETTINGS` array with a default and a one-line description; `setup` adds missing rows without touching existing values.
+
+Things to keep in mind:
+
+- A run is cut off after 6 minutes with no error the script can catch. Read a block once, work in memory, write once. Never read inside a loop that deletes rows.
+- Test a cleanup change by replaying a real re-import (a copy of Transactions from before the cleanup): it should remove only the re-sent rows, log each one once, and remove nothing on a second run.
+- Emails, account digits and amounts belong on the Automation Settings tab. The examples in `SETTINGS` must stay made up.
+- The copy in the sheet and the copy in this repo must match. Change the repo first, then paste.
 
 ## Content Security Policy
 
