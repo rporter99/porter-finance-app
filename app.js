@@ -1082,7 +1082,7 @@
   // Section labels with a small leading icon (Connections uses these).
   const secLabel = (ic, title, right = '') => `<div class="section-label"><span><span class="gi">${icon(ic)}</span>${title}</span>${right}</div>`;
   const ALERT_ICONS = { duplicate: 'copy', 'double-charge': 'copy', bill: 'calendar', 'large-charge': 'bell', 'new-merchant': 'tag',
-    manual: 'pencil', connection: 'plug', fill: 'plug', pacing: 'chart', rule: 'wand', reimburse: 'coins', error: 'alert' };
+    manual: 'pencil', connection: 'plug', stuck: 'plug', fill: 'plug', pacing: 'chart', rule: 'wand', reimburse: 'coins', error: 'alert' };
   const alertIcon = (type) => `<span class="ic ic-alert ic-${ALERT_ICONS[type] ? 'a-' + type.replace(/[^a-z]/g, '') : 'a-other'}">${icon(ALERT_ICONS[type] || 'bell')}</span>`;
 
   // A small icon beside each budget group, picked from the group's name.
@@ -1866,11 +1866,11 @@
     }
   }
 
-  // Everything on the To do screen that needs a decision: banks that need a fix, duplicates,
-  // suggested AutoCat rules and category names to fix. The tab shows how many.
+  // Everything on the To do screen that needs a decision: banks that need a fix, cards that stopped
+  // sending transactions, duplicates, suggested AutoCat rules and category names to fix. The tab shows how many.
   function todoCount() {
     const dups = duplicates();
-    return connectionGroups().filter((g) => g.status === 'fix').length +
+    return connectionGroups().filter((g) => g.status === 'fix').length + recentAlerts().filter(isStuckAlert).length +
       (dups.safe.length ? 1 : 0) + dups.review.length + (state.data.rules || []).length +
       (categoryIssues().fixable.length ? 1 : 0);
   }
@@ -1894,9 +1894,11 @@
     const ok = groups.filter((g) => g.status === 'ok');
     const manual = state.data.accounts.filter((a) => !a.hidden && isManual(a));
     const dups = duplicates();
+    const stuck = recentAlerts().filter(isStuckAlert).length;
 
     const banks = [];
     if (fix.length) banks.push(`<span class="sdot fix"></span>${fix.length} bank${fix.length === 1 ? ' needs' : 's need'} a fix`);
+    if (stuck) banks.push(`<span class="sdot fix"></span>${stuck} account${stuck === 1 ? '' : 's'} not sending transactions`);
     if (check.length) banks.push(`<span class="sdot check"></span>${check.length} to check`);
     let html = `<div class="hero photo photo-connections"><div class="label">To do</div>
       <div class="small hero-banks">${banks.length ? banks.join(' &nbsp;') : '<span class="sdot ok"></span>All banks updating'}</div></div>
@@ -1945,8 +1947,9 @@
     .toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
   // Alerts from the last 7 days, from the sheet's automation script.
-  // Connection and sheet-filling alerts are left out: the live status at the top of this
-  // screen already shows them, and clears as soon as they're fixed.
+  // "Stopped updating" and sheet-filling alerts are left out: the live status at the top of this
+  // screen already shows them, and clears as soon as they're fixed. A quiet account (`quiet:` key)
+  // is kept and listed first: its balance still updates, so the live status calls its bank healthy.
   const LIVE_TYPES = new Set(['connection', 'fill']);
   const DISMISSED_KEY = 'pf_dismissed_alerts';
   const alertKey = (a) => `${a.when}|${a.title}`;
@@ -1971,23 +1974,31 @@
     return false;
   }
 
-  function alertsHtml() {
+  const isStuckAlert = (a) => /^quiet:/.test(a.key || '');
+
+  function recentAlerts() {
     const hidden = dismissedAlerts();
     const seen = new Set();
-    const recent = (state.data.alerts || [])
-      .filter((a) => sheetSerialNow() - a.when <= 7 && !LIVE_TYPES.has(a.type) && !hidden.has(alertKey(a)))
+    // Quiet-account alerts repeat every 7 days; the extra day covers the gap until the repeat.
+    return (state.data.alerts || [])
+      .filter((a) => sheetSerialNow() - a.when <= (isStuckAlert(a) ? 8 : 7) && (isStuckAlert(a) || !LIVE_TYPES.has(a.type)) && !hidden.has(alertKey(a)))
       .filter((a) => {                                   // the same alert repeated: keep only the newest
         const id = a.key || a.title;
         if (seen.has(id)) return false;
         seen.add(id);
         return true;
       })
-      .filter((a) => !alertResolved(a))
-      .slice(0, 6);
+      .filter((a) => !alertResolved(a));
+  }
+
+  function alertsHtml() {
+    const all = recentAlerts();
+    const stuck = all.filter(isStuckAlert);
+    const recent = stuck.concat(all.filter((a) => !isStuckAlert(a))).slice(0, Math.max(6, stuck.length));
     if (!recent.length) return '';
     let h = secLabel('bell', 'Recent alerts', '<span class="hint-sm">Swipe left to dismiss</span>') + `<div class="card">`;
     for (const a of recent) {
-      h += `<div class="row alert-row" data-alert="${esc(alertKey(a))}">${alertIcon(a.type)}<div class="name"><div class="wrap"><b>${esc(a.title)}</b></div>
+      h += `<div class="row alert-row" data-alert="${esc(alertKey(a))}">${alertIcon(isStuckAlert(a) ? 'stuck' : a.type)}<div class="name"><div class="wrap"><b>${esc(a.title)}</b></div>
         <div class="muted small wrap">${esc(a.message).replace(/\n/g, '<br>')}</div>
         <div class="muted small">${serialToText(a.when)}</div></div>
         <button class="alert-x" aria-label="Dismiss alert">×</button></div>`;
@@ -2000,7 +2011,7 @@
     row.style.transition = 'transform 0.2s, opacity 0.2s';
     row.style.transform = 'translateX(-100%)';
     row.style.opacity = '0';
-    setTimeout(() => renderConnections(), 200);
+    setTimeout(() => { renderConnections(); updateConnectionsBadge(); }, 200);
   }
 
   // Transactions list: swipe a row left to pick its category, or right to mark it reviewed

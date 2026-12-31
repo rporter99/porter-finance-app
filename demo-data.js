@@ -139,6 +139,7 @@
         goals: demoGoals, balAgo: { a2: { d: (() => { const d = new Date(); d.setDate(d.getDate() - 95); return key(d); })(), v: 16800 } },
         accounts, categories, txns, netWorthStart: 396324,
         alerts: [
+          { when: serial(70), type: 'connection', title: 'No new Blue Cash transactions since the 1st', message: 'Blue Cash (American Express) is normally used often, but nothing new has arrived for 6 days. If you have used it since, open the Tiller Console and refresh this bank.', key: `quiet:Blue Cash:${key(now)}` },
           { when: serial(2), type: 'duplicate', title: 'Removed 1 duplicate transaction', message: 'Costco $84.12. Copies are saved on the Removed Duplicates tab.', key: 'dup:1' },
           { when: serial(30), type: 'duplicate', title: 'Removed 1 duplicate transaction', message: 'Costco $84.12. Copies are saved on the Removed Duplicates tab.', key: 'dup:1' },
           { when: serial(60), type: 'bill', title: "Rocket Mortgage hasn't posted yet", message: 'It usually posts around the 1st.', key: `late:rocket mortgage:${key(now).slice(0, 7)}` },

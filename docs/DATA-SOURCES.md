@@ -10,7 +10,7 @@ Everything the app shows comes from one Google Sheet maintained by Tiller, plus 
 | **Accounts** | Account name, number, institution, type, class, group, hide flag, last update, last balance | Tiller keeps two header blocks on this tab; the app uses the right-hand one (last occurrence of each heading). |
 | **Categories** | Category, Group, Type, Hide From Reports, and the monthly budget columns ("Jan 2026", …) | Category names are matched exactly, including trailing spaces, because Tiller does the same. |
 | **Balance History** | Dated balances per account | Used for the net-worth change this month and for savings-goal pace (balance ~90 days ago). |
-| **Alerts** | Written by the automation: When, Type, Title, Message, Key | Shown under "Recent alerts" on the To do tab for 7 days; repeats collapse to the newest; resolved bill/quiet alerts are hidden. |
+| **Alerts** | Written by the automation: When, Type, Title, Message, Key | Shown under "Recent alerts" on the To do tab for 7 days; repeats collapse to the newest; resolved bill/quiet alerts are hidden. "Stopped updating" and sheet-filling alerts are left to the live status; an account that stopped sending transactions is listed first and counted on the tab. |
 | **Suggested Rules** | AutoCat suggestions from the automation | Approve adds a row to AutoCat and categorizes matching uncategorized transactions. |
 | **Automation Settings** | Setting / Value pairs | Thresholds for the automation, the ignore list for connection alerts, the monthly summary's recipients, accounts and targets, and optional header photo links. |
 | **Goals** | Goal, Target, Target Date (YYYY-MM), Account #, Account | Created by the app on first save. |

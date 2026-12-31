@@ -540,7 +540,7 @@ button.acct-row { font: inherit; color: inherit; }
 .ic-a-bill { background: var(--warn-soft); color: var(--warn-text); }
 .ic-a-largecharge, .ic-a-newmerchant { background: #fbeaf0; color: #993556; }
 .ic-a-manual { background: #e6f1fb; color: #185fa5; }
-.ic-a-error { background: var(--bad-soft); color: var(--bad); }
+.ic-a-error, .ic-a-stuck { background: var(--bad-soft); color: var(--bad); }
 @media (prefers-color-scheme: dark) {
   .ic-st-ok { background: #063d30; color: #5dcaa5; }
   .ic-a-duplicate, .ic-a-doublecharge { background: #26215c; color: #afa9ec; }
