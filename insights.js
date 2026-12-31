@@ -362,8 +362,6 @@ window.Insights = (() => {
     // The month in progress isn't a full month, so it stays out of the averages until its last day.
     const full = points.filter((p) => p.month < md.month || Number(md.today.slice(8, 10)) === daysInMonth(md.month));
     const values = full.map((p) => p.spent);
-    const sorted = values.slice().sort((a, b) => a - b);
-    const fits = sorted.length >= 3 ? Math.ceil(Math.max(0, sorted[Math.ceil(sorted.length * 0.75) - 1]) / 10) * 10 : 0;
     const merchants = new Map();
     if (!target.merchant) {
       for (const t of txns) {
@@ -373,11 +371,16 @@ window.Insights = (() => {
         r.total -= t.amount; if (t.amount < 0) r.count++;   // a refund isn't another visit
       }
     }
+    // Every category in the span, so the list adds up to the total.
+    const inSpan = at >= 0 ? [span] : months;
+    const categories = target.merchant || target.cat ? [] : [...md.byCat.keys()].map((name) => ({
+      name, total: sum(inSpan.map((m) => spentIn(md, name, m))), budget: sum(inSpan.map((m) => budgetOf(md, name, m))),
+    })).filter((r) => Math.abs(r.total) >= 0.5).sort((a, b) => b.total - a.total);
     return {
       points, txns, name: target.merchant && charted.length ? md.vendor(charted[0].desc).name : '', total: -sum(txns.map((t) => t.amount)), full: full.length, average: mean(values),
       high: full.slice().sort((a, b) => b.spent - a.spent)[0] || null,
       over: full.filter((p) => p.budget && p.spent >= p.budget + 10).length, budgeted: full.filter((p) => p.budget).length,
-      fits, covers: values.filter((v) => v <= fits).length,
+      categories,
       merchants: [...merchants.values()].filter((r) => r.total > 0.5).sort((a, b) => b.total - a.total),
     };
   }

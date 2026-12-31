@@ -44,7 +44,7 @@
     ruleBusy: null,
     insView: 'forecast', // Insights: which of its five screens is open
     insMonth: '',        // month picked on Compare and Trends; '' means this month
-    insSpan: '',         // Trends shows: 'month' (insMonth), a year, or '' for the last 12 months
+    insSpan: 'now',      // Trends shows: 'month' (insMonth), a year, or '' for the last 12 months; 'now' = this year
     insPeriod: 'month',  // Compare shows a 'month' or a 'year'
     insWorth: '',        // Net worth shows a year, or '' for the last 24 months
     insAgainst: 'last',  // Compare against: 'last', 'year', 'avg' or 'budget'
@@ -1735,13 +1735,36 @@
     return { hero, html };
   }
 
+  // One picker for any month, any year, or the last 12 months. The arrows step by month or by year.
+  function whenHtml(md, cur) {
+    const years = INS.yearsOf(md);
+    const steps = cur.length === 7 ? md.months : cur ? years : [], i = steps.indexOf(cur);
+    const opt = (v, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
+    const arrow = (v, label, sign) => `<button class="mn-arrow" data-when="${v || ''}" aria-label="${label}"${v ? '' : ' disabled'}>${sign}</button>`;
+    return `<div class="month-nav">${arrow(steps[i - 1], 'Earlier', '‹')}
+      <select id="ins-when" class="month-select" aria-label="Year or month"><optgroup label="Whole year">${years.slice().reverse().map((y) => opt(y, `All of ${y}`)).join('')}${years.length > 1 ? opt('', 'Last 12 months') : ''}</optgroup>
+      <optgroup label="One month">${md.months.slice().reverse().map((m) => opt(m, monthLabel(m))).join('')}</optgroup></select>
+      ${arrow(steps[i + 1], 'Later', '›')}</div>`;
+  }
+  // Total spending split by category; the rows add up to the total.
+  function categoriesHtml(t, spanName) {
+    const max = Math.max(1, ...t.categories.map((r) => r.total));
+    return `<div class="section-label"><span>By category</span><span>${spanName}</span></div><div class="card">${t.categories.map((r) => {
+      const share = t.total > 0 && r.total > 0 ? (r.total / t.total) * 100 : 0;
+      const line = [share ? `${share < 1 ? 'Under 1' : Math.round(share)}% of spending` : 'More refunds than spending', r.budget ? `budget ${fmt0(r.budget)}` : ''].filter(Boolean).join(' · ');
+      return `<button class="budget-item" data-trend="${esc(r.name)}"><div class="budget-top"><span>${esc(r.name.trim())}</span><span>${fmt0(r.total)} <span class="chev">›</span></span></div>
+        <div class="bar ${r.budget && r.total >= r.budget + OVER_BY ? 'over' : ''}"><i style="width:${((Math.max(0, r.total) / max) * 100).toFixed(1)}%"></i></div>
+        <div class="pace">${line}</div></button>`;
+    }).join('')}</div>`;
+  }
+
   // ---- Trends: a category, a merchant, or everything, for one month, a year, or the last 12 months.
   function insTrendsHtml(md) {
     const target = state.insTarget;
     const years = INS.yearsOf(md), thisYear = md.month.slice(0, 4);
     // With one year loaded, the year and the last 12 months are the same thing.
-    const spans = [['month', 'Month'], ...(years.length > 1 ? [['', '12 months']] : []), ...years.slice(-2).reverse().map((y) => [y, y])];
-    const mode = spans.some(([v]) => v === state.insSpan) ? state.insSpan : years.length > 1 ? '' : thisYear;
+    const spans = ['month', ...(years.length > 1 ? [''] : []), ...years];
+    const mode = spans.includes(state.insSpan) ? state.insSpan : thisYear;
     const month = insMonthOf(md), one = mode === 'month';
     const t = INS.trend(md, target, one ? month : mode);
     const name = target.merchant ? t.name || 'Merchant' : target.cat ? target.cat.trim() : 'All spending';
@@ -1749,8 +1772,7 @@
     const months = (n) => `${n} full month${n === 1 ? '' : 's'}`;
     const per = (v, label) => `${fmt0(v)} <span class="muted small" style="font-weight:400">${label}</span>`;
     const overLine = t.budgeted ? `Over budget in ${t.over} of ${months(t.budgeted)}` : '';
-    // One month is always picked; a whole period starts with none, so its lists cover all of it.
-    const sel = one ? month : t.points.some((p) => p.month === state.insPick) ? state.insPick : '';
+    const sel = one ? month : '';
     const cur = t.points.find((p) => p.month === sel);
     let hero;
     if (one) {
@@ -1759,12 +1781,12 @@
     } else if (mode) {
       hero = insHero(esc(name), per(t.total, `in ${mode}${mode === thisYear && md.today.slice(5) < '12-31' ? ' so far' : ''}`), [t.full ? `${fmt0(t.average)} a month` : '', overLine].filter(Boolean).join(' · ') || 'So far this month');
     } else {
-      hero = insHero(esc(name), t.full ? per(t.average, 'a month') : fmt0(t.total), overLine || (t.full ? `Average of ${months(t.full)}` : 'So far this month'));
+      hero = insHero(esc(name), per(t.total, 'in the last 12 months'), [t.full ? `${fmt0(t.average)} a month` : '', overLine].filter(Boolean).join(' · ') || 'So far this month');
     }
     const cats = [...md.byCat.keys()].sort((a, b) => a.localeCompare(b));
-    let html = target.merchant ? `<button class="back-btn" id="ins-unmerchant">‹ ${esc(target.cat ? target.cat.trim() : 'All spending')}</button>`
+    let html = whenHtml(md, one ? month : mode);
+    html += target.merchant ? `<button class="back-btn" id="ins-unmerchant">‹ ${esc(target.cat ? target.cat.trim() : 'All spending')}</button>`
       : `<select id="ins-cat" class="ins-select" aria-label="Category"><option value="">All spending</option>${cats.map((c) => `<option value="${esc(c)}"${c === target.cat ? ' selected' : ''}>${esc(c.trim())}</option>`).join('')}</select>`;
-    html += `<div class="ins-span">${segHtml('span', spans, mode)}</div>${one ? monthNavHtml(md, month) : ''}`;
     const budgets = t.points.filter((p) => p.budget), budget = budgets.reduce((s, p) => s + p.budget, 0);
     const shownBudget = cur ? cur.budget : budgets.length === t.points.length ? budget : 0;
     const spanName = cur ? monthLabel(sel) : mode || `Last ${t.points.length} months`;
@@ -1772,22 +1794,19 @@
       ${barsHtml(t.points.map((p) => ({ month: p.month, bars: [{ v: p.spent, cls: isOver(p) ? 'ch-over' : 'ch-s1' }], mark: p.budget,
         label: `${monthLabel(p.month)}: ${fmt0(p.spent)}${p.budget ? ` of ${fmt0(p.budget)} budget` : ''}` })), sel, `${name} by month`)}
       <div class="ins-pick"><b>${spanName}</b><span>${fmt0(cur ? cur.spent : t.total)}${shownBudget ? ` <span class="of">of ${fmt0(shownBudget)}</span>` : ''}</span></div>
-      ${one ? '' : `<div class="muted small">${cur ? 'Tap the month again to see the whole period.' : 'Tap a month to see just that month.'}</div>`}</div>`;
+      <div class="muted small">${one ? `Tap ${monthOnly(month)} again to see all of ${month.slice(0, 4)}.` : 'Tap a month to see just that month.'}</div></div>`;
+    if (t.categories.length) html += categoriesHtml(t, spanName);
     if (!one && t.full >= 3) {
-      html += `<div class="card ins-card"><div class="ins-stats">${statHtml('Highest month', `${fmt0(t.high.spent)}`)}${statHtml('In', monthLabel(t.high.month).replace(/^(\w{3})\w*/, '$1'))}
-        ${t.fits && !target.merchant ? statHtml('Budget that fits', fmt0(t.fits)) : ''}</div>
-        ${t.fits && !target.merchant ? `<div class="muted small">${fmt0(t.fits)} a month would have covered ${t.covers} of ${months(t.full)}.</div>` : ''}</div>`;
+      html += `<div class="card ins-card"><div class="ins-stats">${statHtml('Highest month', `${fmt0(t.high.spent)}`)}${statHtml('In', monthLabel(t.high.month).replace(/^(\w{3})\w*/, '$1'))}${statHtml('Average', fmt0(t.average))}</div></div>`;
     }
-    // A picked month narrows the lists to that month.
-    const shown = cur && !one ? INS.trend(md, target, sel) : t;
-    if (shown.merchants.length > 1) {
-      const list = state.insAll ? shown.merchants : shown.merchants.slice(0, 8);
+    if (t.merchants.length > 1) {
+      const list = state.insAll ? t.merchants : t.merchants.slice(0, 8);
       html += `<div class="section-label"><span>Where it goes</span><span>${spanName}</span></div><div class="card">${list.map((r) => `<button class="row" data-merchant="${esc(r.key)}">
         <div class="name"><div>${esc(r.name)}</div><div class="muted small">${r.count} time${r.count === 1 ? '' : 's'}${r.count ? ` · ${fmt0(r.total / r.count)} each` : ''}</div></div><div class="amt">${fmt0(r.total)} <span class="chev">›</span></div></button>`).join('')}</div>`;
-      if (list.length < shown.merchants.length) html += `<button class="show-more" data-insall>Show all ${shown.merchants.length}</button>`;
+      if (list.length < t.merchants.length) html += `<button class="show-more" data-insall>Show all ${t.merchants.length}</button>`;
     }
     if (target.cat || target.merchant) {
-      const txns = shown.txns.slice().sort((a, b) => b.date.localeCompare(a.date) || a.row - b.row);
+      const txns = t.txns.slice().sort((a, b) => b.date.localeCompare(a.date) || a.row - b.row);
       const list = state.insAll ? txns : txns.slice(0, 25);
       html += `<div class="section-label"><span>${spanName}</span><span>${txns.length} transaction${txns.length === 1 ? '' : 's'}</span></div>`;
       html += list.length ? `<div class="card">${list.map((x) => txRowHtml(x, dayLabel(x.date))).join('')}</div>` : emptyHtml('list', `Nothing in ${cur ? monthOnly(sel) : spanName}`);
@@ -1815,6 +1834,7 @@
     if (r.budgetMonths === r.points.length) html += `<div class="card ins-card"><div class="ins-stats">${statHtml('Spending', fmt0(r.spent))}${statHtml('Budget', fmt0(r.budget))}${statHtml(diff > 0 ? 'Over' : 'Under', fmt0(Math.abs(diff)), diff > 0 ? 'neg' : 'pos')}</div></div>`;
     else if (r.budgetMonths) html += `<div class="footnote">The budget comparison shows once every month of ${y} has a budget.</div>`;
     if (r.estimated) html += `<div class="footnote">${md.done.length ? `Estimated months use your average of the last ${Math.min(12, md.done.length)} full month${md.done.length === 1 ? '' : 's'}.` : 'Estimates start once there is a full month of history.'}</div>`;
+    html += `<button class="show-more" data-trend="">See ${y} spending by category ›</button>`;
     return { hero, html: html + insWhatIfHtml(md) };
   }
 
@@ -1905,12 +1925,18 @@
     const view = $('view-insights');
     const redraw = () => renderInsights();
     // From Compare, Trends opens on the period being compared. From Forecast, on its usual view.
-    const spanFrom = () => (state.insView === 'trends' ? state.insSpan : state.insView !== 'compare' ? '' : state.insPeriod === 'year' ? insYearOf(insModel()) : 'month');
+    const spanFrom = () => (state.insView === 'trends' ? state.insSpan : state.insView === 'year' ? insYearOf(insModel()) : state.insView !== 'compare' ? 'now' : state.insPeriod === 'year' ? insYearOf(insModel()) : 'month');
+    // Trends' picker: 'YYYY-MM', 'YYYY', or '' for the last 12 months.
+    const setWhen = (v) => {
+      if (v.length === 7) { state.insSpan = 'month'; state.insMonth = v; } else state.insSpan = v;
+      state.insAll = false;
+      redraw();
+    };
     view.onclick = (e) => {
       const hit = (sel) => e.target.closest(sel);
       let b;
       if ((b = hit('[data-ins]'))) { state.insView = b.dataset.ins; state.insAll = false; state.insPick = ''; redraw(); window.scrollTo(0, 0); return; }
-      if ((b = hit('[data-span]'))) { state.insSpan = b.dataset.span; state.insPick = ''; state.insAll = false; redraw(); return; }
+      if ((b = hit('[data-when]'))) { setWhen(b.dataset.when); return; }
       if ((b = hit('[data-period]'))) { state.insPeriod = b.dataset.period; state.insAll = false; redraw(); return; }
       if ((b = hit('[data-worth]'))) { state.insWorth = b.dataset.worth; state.insPick = ''; redraw(); return; }
       if ((b = hit('[data-against]'))) { state.insAgainst = b.dataset.against; state.insAll = false; redraw(); return; }
@@ -1920,8 +1946,7 @@
       if ((b = hit('[data-pick]'))) {
         const m = b.dataset.pick;
         if (state.insView !== 'trends') state.insPick = m;
-        else if (state.insSpan === 'month') state.insMonth = m;
-        else state.insPick = state.insPick === m ? '' : m;   // a second tap goes back to the whole period
+        else { setWhen(state.insSpan === 'month' && m === insMonthOf(insModel()) ? m.slice(0, 4) : m); return; }   // a second tap shows the whole year
         redraw();
         return;
       }
@@ -1935,6 +1960,7 @@
     };
     view.onchange = (e) => {
       if (e.target.id === 'ins-month') { state.insMonth = e.target.value; redraw(); }
+      if (e.target.id === 'ins-when') setWhen(e.target.value);
       if (e.target.id === 'ins-cat') openTrend({ cat: e.target.value });
       if (e.target.id === 'whatif-add' && e.target.value) {
         state.whatIf[e.target.value] = whatIfUsual(insModel(), e.target.value);
