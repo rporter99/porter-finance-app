@@ -1572,6 +1572,7 @@
       <div class="small ${totalBudget > 0 && ringStatus === 'over' ? 'neg' : 'muted'}">${totalBudget <= 0 ? `No budget set for ${monthName}` : left >= 0 ? fmt0(left) + ' left' : fmt0(-left) + ' over'} · ${when}</div>
       ${Math.abs(carriedTotal) >= 1 ? `<div class="small muted">${carriedTotal > 0 ? `Includes ${fmt0(carriedTotal)} carried over` : `After ${fmt0(-carriedTotal)} overspent earlier`}</div>` : ''}
       ${fromSavings >= 1 ? `<div class="small muted">Plus ${fmt0(fromSavings)} paid from savings</div>` : ''}</div>${ring}</div>`;
+    html += planHtml(month, totalBudget, totalSpent, all);
     html += budgetViewSeg() + budgetMonthSelect() + budgetPickHtml('');
     html += donutHtml(month);
 
@@ -1608,6 +1609,20 @@
     html += savingsHtml(month, all);
     if (!items.length) html += emptyHtml('chart', `Nothing to show for ${monthName}`, 'Set budgets on the Categories tab, or pick another month.');
     $('view-budget').innerHTML = html;
+  }
+
+  // Right under the photo: the month's budgeted income next to its budgeted spending (the same
+  // total as the photo), each with what has happened so far. Money set aside is named, not added.
+  function planHtml(month, budget, spent, cats) {
+    const income = state.data.categories.filter((c) => /income/i.test(c.type) && !c.hidden), names = new Set(income.map((c) => c.name));
+    const expected = income.reduce((s, c) => s + budgetFor(c, month), 0);
+    const got = state.data.txns.reduce((s, t) => s + (names.has(t.category) && t.date.startsWith(month) ? t.amount : 0), 0);
+    const aside = cats.filter((c) => fundOf(c) && budgetFor(c, month) >= 0.5);
+    if (!expected && !budget && !aside.length) return '';
+    const so = month === thisMonth() ? ' so far' : '';
+    const part = (label, plan, now, word) => `<div class="ins-stat"><span>${label}</span><b>${plan ? fmt0(plan) : 'Not set'}</b><span>${fmt0(now)} ${word}${so}</span></div>`;
+    return `<div class="card ins-card plan-card"><div class="ins-stats">${part('Expected income', expected, got, 'in')}${part('Expected spending', budget, spent, 'spent')}</div>
+      ${aside.length ? `<div class="muted small">Plus ${fmt0(aside.reduce((s, c) => s + budgetFor(c, month), 0))} set aside for ${esc(aside.map((c) => c.name.trim()).join(', '))}</div>` : ''}</div>`;
   }
 
   const expenseCategories = () => state.data.categories.filter((c) => /expense/i.test(c.type) && !c.hidden);
