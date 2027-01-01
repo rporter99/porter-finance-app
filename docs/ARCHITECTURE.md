@@ -61,7 +61,7 @@ Tap a transaction → panel opens with its category list → choose a category �
 
 **Carry-over** (`carriedIn`): a category on the "Carry-over categories" setting brings what was left, or overspent, since January into the month's budget. It starts over each January and never applies to a category paid from savings. Budget, Forecast and Compare by month use the larger budget; year totals use the plain one. `carriedIn` in `Automation.gs` must match.
 
-**Paid from savings**: a category whose name or group matches a savings target's name ("Monthly summary: savings targets") is money set aside, not monthly spending. It is left out of the budget total and Forecast and shown under Savings on Budget. Trends, Year and Compare still count what was really spent.
+**Paid from savings**: a category whose name or group matches a savings target's name ("Monthly summary: savings targets") is money set aside, not monthly spending. It is left out of the budget total and Forecast and shown under Savings on Budget. The budget plan (the card under the Budget photo and the Edit budget table) counts every savings target once a month (`savingsPlan`): the budget of its category if it has one that year, else the target itself. Left over = income − spending − savings. Trends, Year and Compare still count what was really spent.
 
 Different spellings of one vendor are grouped on screen (`vendorName`, `vendorIndex`); the sheet's descriptions aren't changed.
 

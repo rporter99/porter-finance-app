@@ -1612,17 +1612,20 @@
   }
 
   // Right under the photo: the month's budgeted income next to its budgeted spending (the same
-  // total as the photo), each with what has happened so far. Money set aside is named, not added.
+  // total as the photo), each with what has happened so far. Then what should go to savings, and what
+  // that leaves (from plain budgets: money carried over was earned in an earlier month).
   function planHtml(month, budget, spent, cats) {
     const income = state.data.categories.filter((c) => /income/i.test(c.type) && !c.hidden), names = new Set(income.map((c) => c.name));
     const expected = income.reduce((s, c) => s + budgetFor(c, month), 0);
     const got = state.data.txns.reduce((s, t) => s + (names.has(t.category) && t.date.startsWith(month) ? t.amount : 0), 0);
-    const aside = cats.filter((c) => fundOf(c) && budgetFor(c, month) >= 0.5);
-    if (!expected && !budget && !aside.length) return '';
+    const savings = window.Insights.savingsPlan(state.data, month).filter((g) => g.amount >= 0.5), toSave = savings.reduce((s, g) => s + g.amount, 0);
+    if (!expected && !budget && !toSave) return '';
+    const left = Math.round(expected - cats.filter((c) => !fundOf(c)).reduce((s, c) => s + c.plain, 0) - toSave);
+    const line = (label, v, cls = '') => `<div><span>${label}</span><b class="${cls}">${v}</b></div>`;
     const so = month === thisMonth() ? ' so far' : '';
     const part = (label, plan, now, word) => `<div class="ins-stat"><span>${label}</span><b>${plan ? fmt0(plan) : 'Not set'}</b><span>${fmt0(now)} ${word}${so}</span></div>`;
     return `<div class="card ins-card plan-card"><div class="ins-stats">${part('Expected income', expected, got, 'in')}${part('Expected spending', budget, spent, 'spent')}</div>
-      ${aside.length ? `<div class="muted small">Plus ${fmt0(aside.reduce((s, c) => s + budgetFor(c, month), 0))} set aside for ${esc(aside.map((c) => c.name.trim()).join(', '))}</div>` : ''}</div>`;
+      ${savings.length ? `<div class="ins-lines">${savings.map((g) => line(`To ${esc(g.name)}`, fmt0(g.amount))).join('')}${expected ? line(left < 0 ? 'Short' : 'Left over', fmt0(Math.abs(left)), left < 0 ? 'neg' : '') : ''}</div>` : ''}</div>`;
   }
 
   const expenseCategories = () => state.data.categories.filter((c) => /expense/i.test(c.type) && !c.hidden);
@@ -1672,18 +1675,24 @@
     const cats = editableCats(), income = cats.filter((c) => /income/i.test(c.type)), spending = cats.filter((c) => !/income/i.test(c.type));
     const per = (list) => months.map((m) => list.reduce((s, c) => s + budgetFor(c, m), 0));
     const add = (a) => a.reduce((s, v) => s + v, 0);
-    const inn = per(income), out = per(spending.filter((c) => !fundOf(c))), aside = per(spending.filter(fundOf)), left = inn.map((v, i) => v - out[i] - aside[i]);
+    const inn = per(income), rest = spending.filter((c) => !fundOf(c) || y < window.Insights.START.slice(0, 4)), out = per(rest), left = inn.map((v, i) => v - out[i]);
+    // Savings get their own section, so a category paid from savings (Travel) isn't listed as spending too.
+    const plans = months.map((m) => window.Insights.savingsPlan(state.data, m)), saving = plans.map((p) => add(p.map((g) => g.amount)));
+    saving.forEach((v, i) => { left[i] -= v; });
     const cells = (vals) => vals.map((v, i) => `<td class="${months[i] === now ? 'now' : ''}${v ? '' : ' nil'}">${num(v)}</td>`).join('') + `<td class="sum">${num(add(vals))}</td>`;
+    const catRow = (c) => `<tr data-bedit="${esc(c.name)}"><th scope="row"><button>${esc(c.name.trim())}</button></th>${cells(months.map((m) => budgetFor(c, m)))}</tr>`;
     const total = (label, vals, cls = '') => `<tr class="tot ${cls}"><th scope="row">${label}</th>${cells(vals)}</tr>`;
-    const section = (title, list) => (list.length ? `<tr class="grp"><th scope="rowgroup">${esc(title)}</th><td colspan="13"></td></tr>${list.sort(byName).map((c) => `<tr data-bedit="${esc(c.name)}"><th scope="row"><button>${esc(c.name.trim())}</button></th>${cells(months.map((m) => budgetFor(c, m)))}</tr>`).join('')}` : '');
+    const savingRows = (plans[0] || []).map((g, n) => (g.cats.length ? g.cats.slice().sort(byName).map((c) => catRow(c)).join('')
+      : `<tr><th scope="row">${esc(g.name)}</th>${cells(plans.map((p) => p[n].amount))}</tr>`)).join('');
+    const section = (title, list) => (list.length ? `<tr class="grp"><th scope="rowgroup">${esc(title)}</th><td colspan="13"></td></tr>${list.sort(byName).map(catRow).join('')}` : '');
     const arrow = (v, label, sign) => `<button class="mn-arrow" data-byear="${v || ''}" aria-label="${label}"${v ? '' : ' disabled'}>${sign}</button>`;
     let html = `<div class="hero photo photo-budget"><div class="label">${y} budget</div><div class="big">${fmt0(add(out))} <span class="muted small" style="font-weight:400">of spending</span></div>
-      <div class="small muted">${fmt0(add(inn))} income${add(aside) ? ` · ${fmt0(add(aside))} set aside` : ''} · ${Math.round(add(left)) >= 0 ? `${fmt0(Math.abs(add(left)))} left to save` : `${fmt0(-add(left))} short`}</div></div>`;
+      <div class="small muted">${fmt0(add(inn))} income${add(saving) ? ` · ${fmt0(add(saving))} to savings` : ''} · ${Math.round(add(left)) >= 0 ? `${fmt0(Math.abs(add(left)))} left over` : `${fmt0(-add(left))} short`}</div></div>`;
     html += budgetViewSeg() + `<div class="month-nav">${arrow(years[at - 1], 'Previous year', '‹')}<div class="month-select ins-year">${y}</div>${arrow(years[at + 1], 'Next year', '›')}</div>` + budgetPickHtml('', cats);
     html += `<div class="card year-card"><div class="year-scroll" data-year="${y}" tabindex="0" role="region" aria-label="${y} budget by month"><table class="year-table"><thead><tr><th>Category</th>${months.map((m) => `<th class="${m === now ? 'now' : ''}">${new Date(+y, +m.slice(5) - 1, 1).toLocaleDateString('en-US', { month: 'short' })}</th>`).join('')}<th>Year</th></tr></thead><tbody>
-      ${total('Income', inn)}${total('Spending', out)}${add(aside) ? total('Set aside', aside) : ''}${total('Left to save', left, 'left')}
-      ${section('Income', income)}${[...new Set(spending.map((c) => c.group))].sort(byGroup).map((g) => section(g, spending.filter((c) => c.group === g))).join('')}</tbody></table></div></div>
-      <div class="footnote">Tap a category to change its months. Slide the table sideways to see the rest of the year. Changes save to the Categories tab in Tiller.</div>`;
+      ${total('Income', inn)}${total('Spending', out)}${add(saving) ? total('Savings', saving) : ''}${total('Left over', left, 'left')}
+      ${section('Income', income)}${add(saving) ? `<tr class="grp"><th scope="rowgroup">Savings</th><td colspan="13"></td></tr>${savingRows}` : ''}${[...new Set(rest.map((c) => c.group))].sort(byGroup).map((g) => section(g, rest.filter((c) => c.group === g))).join('')}</tbody></table></div></div>
+      <div class="footnote">Tap a category to change its months. Slide the table sideways to see the rest of the year. Changes save to the Categories tab in Tiller.${(plans[0] || []).some((g) => !g.cats.length) ? ' Savings without a category use the target on the Automation Settings tab.' : ''}</div>`;
     $('view-budget').innerHTML = html;
     const box = $('view-budget').querySelector('.year-scroll'), cur = box.querySelector('thead .now');
     box.scrollLeft = keep !== null ? keep : cur ? Math.max(0, cur.offsetLeft - box.querySelector('thead th').offsetWidth) : 0;

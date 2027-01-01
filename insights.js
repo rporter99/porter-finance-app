@@ -204,6 +204,16 @@ window.Insights = (() => {
   const parseTargets = (text) => settingRows(text).filter((p) => /^\d{3,}$/.test(p[1])).map(([name, digits, amount]) => ({ name, digits, target: cash(amount) }));
   const low = (v) => String(v || '').trim().toLowerCase();
   const fundOf = (data, c) => (data.savings || []).find((s) => low(s.name) === low(c.name) || low(s.name) === low(c.group)) || null;
+  // What should go into each savings target in a month: the monthly budget of its categories (such as
+  // Travel) when they have one that year, else the target itself. Every target is counted once.
+  function savingsPlan(data, month) {
+    if (month < START) return [];
+    return (data.savings || []).map((g) => {
+      const cats = data.categories.filter((c) => /expense/i.test(c.type) && !c.hidden && fundOf(data, c) === g
+        && Object.entries(c.budgets || {}).some(([m, v]) => m.startsWith(month.slice(0, 4)) && v));
+      return { name: g.name, cats, amount: cats.length ? sum(cats.map((c) => c.budgets[month] || 0)) : g.target };
+    });
+  }
   const asideCats = (data) => new Set(data.categories.filter((c) => /expense/i.test(c.type) && !c.hidden && fundOf(data, c)).map((c) => c.name));
   const endsWith = (number, digits) => String(number || '').replace(/\D/g, '').endsWith(digits);
   // Moved into a savings account in a month: transfers in less transfers out. Trades and card
@@ -825,5 +835,5 @@ window.Insights = (() => {
     return { year: y, ok: true, start, end: points[points.length - 1].v, budget, work, growth, points };
   }
 
-  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savingsPlan, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();
