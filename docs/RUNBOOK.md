@@ -109,7 +109,7 @@ The Trips tab keeps each trip's total, categories and charges for good. The app 
 
 **A bill is missing from Upcoming bills on Insights.** It shows once the merchant has charged once or twice a month in at least 3 of the last 4 full months, in an Expense category. Quarterly and yearly bills are not listed.
 
-**The Insights forecast looks off.** Categorize the month's transactions first; uncategorized ones aren't counted (the total left out is shown at the bottom of Forecast). In the first days of a month the forecast leans on your usual month, so it settles as the month goes on.
+**The Insights forecast looks off.** Categorize the month's transactions first; uncategorized ones aren't counted (the total left out is shown at the bottom of Forecast). It starts each month at your budget and follows that month's spending more each day, so early on it mostly shows the budget. A regular bill that hasn't posted is still expected, even when late.
 
 **Last year is missing on Compare, Trends or Net worth.** Insights starts at January 2026, so a year before appears from January 2027.
 

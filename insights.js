@@ -318,8 +318,6 @@ window.Insights = (() => {
     return { due: due.sort(order), soon: soon.sort(order), paid: paid.sort(order) };
   }
 
-  // Where this month's spending will end. Bills count at their usual amount. Everyday spending
-  // blends this month's pace with a usual month, trusting the pace more as the month goes on.
   // How spending usually builds up through a month: the average running total, day by day, over
   // this year's finished months (last year's in January). Null until there is one.
   function typicalMonth(md, dim) {
@@ -334,43 +332,51 @@ window.Insights = (() => {
     return { months: base.length, year: base[0].slice(0, 4), cum: by.map((v) => (run += v)) };
   }
 
+  // Where this month's spending will end. It starts at the budget, and what is really spent takes over
+  // as the month goes on; on the last day it is the spending itself. Earlier months don't move it,
+  // except to tell which bills are still to come.
   function forecast(md, isFixed) {
     const { month, today } = md;
-    const dim = daysInMonth(month), day = Number(today.slice(8, 10)), part = day / dim;
+    const dim = daysInMonth(month), day = Number(today.slice(8, 10));
     const billKeys = new Set(md.bills.map((b) => b.key));
     const list = bills(md);
     const recent = md.done.slice(-6);
     const counted = md.expenses.filter((t) => !md.aside.has(t.category));   // trips paid from savings are left out
-    const everyday = new Map();   // category -> { month: [amounts] }, regular bills left out
+    const everyday = new Map();   // category -> this month's amounts, regular bills left out
+    let latest = 0;
     for (const t of counted) {
+      if (!t.date.startsWith(month)) continue;
+      latest = Math.max(latest, Number(t.date.slice(8, 10)));
       if (billKeys.has(merchantKey(t.desc))) continue;
-      const m = t.date.slice(0, 7);
-      if (!everyday.has(t.category)) everyday.set(t.category, {});
-      const row = everyday.get(t.category);
-      (row[m] = row[m] || []).push(-t.amount);
+      if (!everyday.has(t.category)) everyday.set(t.category, []);
+      everyday.get(t.category).push(-t.amount);
     }
+    // How far along the spending is. Banks post a few days late, so days with nothing in yet don't
+    // count as days without spending; with no spending at all the forecast is exactly the budget.
+    const part = latest ? Math.min(day, Math.max(latest, day - 3)) / dim : 0, rest = 1 - part;
+    const planned = totalBudget(md, month) > 0;   // with no budget at all, the month's pace is all there is
     const rows = [];
     for (const c of expenseCats(md)) {
       if (md.aside.has(c.name)) continue;
       const budget = availableIn(md, c.name, month), spent = spentIn(md, c.name, month);
       const billsLeft = sum(list.due.filter((b) => b.category === c.name).map((b) => b.amount));
-      let toCome = billsLeft, reserved = billsLeft;
+      let reserved = billsLeft, paced = 0;
       if (isFixed(c.name)) {
         // A fixed bill the merchant check can't see (a check, a changing name): expect the usual amount.
         // Not when a known bill already covers this month, such as one paid a few days early.
         const covered = md.bills.some((b) => b.category === c.name && !unpaidDates(b, month).length);
         if (!billsLeft && !covered && Math.abs(spent) < 1 && day < dim) {
-          toCome = reserved = Math.max(0, median(recent.slice(-3).map((m) => spentIn(md, c.name, m))));
+          reserved = Math.max(0, median(recent.slice(-3).map((m) => spentIn(md, c.name, m))));
         }
       } else {
-        const row = everyday.get(c.name) || {};
-        const usual = Math.max(0, median(recent.map((m) => sum(row[m] || []))));
-        // A one-off purchase bigger than a usual month is counted once, not repeated at that pace,
+        // A purchase bigger than half the month's budget is counted once, not repeated at that pace,
         // and neither is the refund of one.
-        const paced = Math.max(0, sum((row[month] || []).filter((v) => !recent.length || Math.abs(v) <= Math.max(usual, 50))));
-        const pace = (paced / day) * (dim - day);
-        toCome += recent.length ? part * pace + (1 - part) * usual * (1 - part) : pace;
+        paced = Math.max(0, sum((everyday.get(c.name) || []).filter((v) => Math.abs(v) <= Math.max(budget / 2, 50))));
       }
+      // What's left of the budget: first the bills still to come, then the rest of the plan, which
+      // fades as the days pass. Bills the budget doesn't cover are added as the month goes on.
+      const left = Math.max(0, budget - Math.max(0, spent - paced)), bill = Math.min(left, reserved), plan = left - bill;
+      const toCome = bill + part * (reserved - bill) + rest * (isFixed(c.name) ? plan : rest * plan + (planned || !part ? paced : paced / part));
       if (!budget && Math.abs(spent) < 0.01 && toCome < 0.5) continue;
       // On the last day the month's total is what was spent; bills that haven't posted are only listed.
       rows.push({ name: c.name, budget, spent, reserved, projected: day === dim ? spent : spent + toCome });
