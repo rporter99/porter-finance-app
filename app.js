@@ -293,6 +293,10 @@
   }
 
   const TX_REQUIRED = ['Date', 'Description', 'Amount', 'Category', 'Account'];
+  // Tiller's two bank data services write the same card differently: Yodlee "xxxx1234", Plaid "1234".
+  // Both become "xxxx1234", so an account moved from one to the other keeps its whole history.
+  const maskNumber = (v) => { const n = String(v ?? '').trim(); return /^\d{4}$/.test(n) ? `xxxx${n}` : n; };
+
   const TX_OPTIONAL = ['Transaction ID', 'Full Description', 'Date Added', 'Note', 'Reviewed', 'Account #', 'Ask'];
   const GOALS_TAB = 'Goals';
   const GOAL_HEADERS = ['Goal', 'Target', 'Target Date', 'Account #', 'Account'];
@@ -505,7 +509,7 @@
         accounts.push({
           id: String(r[R('Account Id')] ?? ''),
           name,
-          number: String(r[R('Account #')] ?? '').trim(),
+          number: maskNumber(r[R('Account #')]),
           institution: String(r[R('Institution')] ?? '').trim(),
           type,
           liability,
@@ -563,7 +567,7 @@
       const goals = goalRows.map((r, i) => ({
         row: i + 2, name: String(r[0] ?? '').trim(), target: Math.abs(Number(r[1]) || 0),
         date: typeof r[2] === 'number' ? toDateKey(r[2]).slice(0, 7) : String(r[2] ?? '').trim().slice(0, 7),
-        number: String(r[3] ?? '').trim(),
+        number: maskNumber(r[3]),
       })).filter((g) => g.name && g.target);
 
       // Trips: a name, its dates, and single transactions added or left out by hand.
@@ -611,7 +615,7 @@
           amount,
           category: str('Category', i),
           account: str('Account', i),
-          number: str('Account #', i),
+          number: maskNumber(str('Account #', i)),
           added: data['Date Added'] && typeof data['Date Added'][i] === 'number' ? data['Date Added'][i] : null,
           note: str('Note', i),
           reviewed: str('Reviewed', i).trim() !== '',
@@ -3198,7 +3202,7 @@
     let m = /^late:(.+):(\d{4}-\d{2})$/.exec(k);
     if (m) return state.data.txns.some((t) => t.date >= `${m[2]}-01` && t.amount < 0 && merchant(t.desc) === m[1]);
     m = /^quiet:([^:]+):(\d{4}-\d{2}-\d{2})$/.exec(k);
-    if (m) return state.data.txns.some((t) => (t.number === m[1] || t.account.trim() === m[1]) && t.date > m[2]);
+    if (m) return state.data.txns.some((t) => (t.number === maskNumber(m[1]) || t.account.trim() === m[1]) && t.date > m[2]);
     return false;
   }
 
