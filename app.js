@@ -53,7 +53,7 @@
     insPick: '',         // month tapped in a chart
     insPlan: 'month',    // Budget by month on Year shows figures for a 'month', the year to date ('ytd') or the whole 'year'
     insYear: '',         // year picked on Compare and Year; '' means this year
-    insOpen: {},         // long lists shown in full: { compare, vendors, txns }
+    insOpen: {},         // long lists shown in full: { compare, vendors, txns, bills }
     insPaid: false,      // paid bills listed
     budgetView: 'month', // Budget shows one 'month' or the whole 'year' of budgets
     budgetYear: '',      // year picked in the year view; '' means this year
@@ -2165,16 +2165,16 @@
     let html = hasSubs ? `<div class="ins-span">${segHtml('bills', [['', 'Everything'], ['subs', 'Subscriptions']], only ? 'subs' : '')}</div>` : '';
     const row = (b, line, right) => { const v = md.vendor(b.name); return `<button class="row" data-merchant="${esc(v.key)}"><div class="name"><div>${esc(v.name)}</div><div class="muted small">${line}</div></div>
       <div class="amt bill-amt">${right}</div></button>`; };
-    const up = r.up.filter((b) => list.includes(b));
-    if (up.length) html += `<div class="section-label"><span>Price went up</span><span>+${fmt0(up.reduce((s, b) => s + (b.change.to - b.change.from) * 12 / b.every, 0))} a year</span></div><div class="card">${up.map((b) =>
-      row(b, `${fmt(b.change.from)} to ${fmt(b.change.to)} on ${dayShort(b.change.date)}`, `<span class="warn-t">+${fmt((b.change.to - b.change.from) * 12 / b.every)}</span><div class="muted small">a year</div>`)).join('')}</div>`;
-    if (list.length) html += `<div class="section-label"><span>Most a year first</span><span>${list.length}</span></div><div class="card">${list.map((b) =>
-      row(b, [b.count === 2 ? 'Twice a month' : EVERY[b.every], b.next ? `next ${dayShort(b.next)}` : `last ${dayShort(b.last)}`, esc(b.category.trim())].join(' · '),
-        `${b.varies ? 'About ' : ''}${b.varies ? fmt0(b.amount) : fmt(b.amount)}<div class="muted small">${fmt0(b.year)} a year</div>`)).join('')}</div>`;
-    else html += emptyHtml('calendar', 'No regular charges yet', 'A bill shows here once it has come in at least 3 of the last 4 months.');
     const stopped = only ? r.stopped.filter(isSub) : r.stopped;
     if (stopped.length) html += `<div class="section-label"><span>May have stopped</span><span>not counted</span></div><div class="card">${stopped.map((b) =>
       row(b, `No charge since ${dayShort(b.last)}`, `${fmt0(b.amount)}<div class="muted small">a month</div>`)).join('')}</div>`;
+    const up = r.up.filter((b) => list.includes(b));
+    if (up.length) html += `<div class="section-label"><span>Price went up</span><span>+${fmt0(up.reduce((s, b) => s + (b.change.to - b.change.from) * 12 / b.every, 0))} a year</span></div><div class="card">${up.map((b) =>
+      row(b, `${fmt(b.change.from)} to ${fmt(b.change.to)} on ${dayShort(b.change.date)}`, `<span class="warn-t">+${fmt((b.change.to - b.change.from) * 12 / b.every)}</span><div class="muted small">a year</div>`)).join('')}</div>`;
+    if (list.length) html += `<div class="section-label" data-list="bills"><span>Most a year first</span><span>${list.length}</span></div><div class="card">${(state.insOpen.bills ? list : list.slice(0, 10)).map((b) =>
+      row(b, [b.count === 2 ? 'Twice a month' : EVERY[b.every], b.next ? `next ${dayShort(b.next)}` : `last ${dayShort(b.last)}`, esc(b.category.trim())].join(' · '),
+        `${b.varies ? 'About ' : ''}${b.varies ? fmt0(b.amount) : fmt(b.amount)}<div class="muted small">${fmt0(b.year)} a year</div>`)).join('')}</div>${moreHtml('bills', list.length, 10)}`;
+    else html += emptyHtml('calendar', 'No regular charges yet', 'A bill shows here once it has come in at least 3 of the last 4 months.');
     html += '<div class="footnote">Found from your transactions. A yearly charge shows after it has come twice, and checks with changing names can\'t be spotted.</div>';
     return { hero, html };
   }
