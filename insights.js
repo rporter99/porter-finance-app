@@ -65,7 +65,7 @@ window.Insights = (() => {
     [/^chipotle\b/i, 'Chipotle'], [/^panda express\b/i, 'Panda Express'], [/^five guys\b/i, 'Five Guys'],
     [/^costco (?:whse|wholesale)\b/i, 'Costco'], [/^(?:www )?costco(?:[. ]com)?$/i, 'Costco.com'], [/^nordstrom(?:\.com| direct.*)?$/i, 'Nordstrom'],
     [/^target(?:\.com| plus| t)?$/i, 'Target'], [/^hudson(?: st| news)?$/i, 'Hudson'],
-    [/^amazon (?:mktpl|mark\b|marketplace)/i, 'Amazon Marketplace'], [/^amazon(?:\.com| reta).*$/i, 'Amazon.com'], [/^amazon groce/i, 'Amazon Grocery'],
+    [/^amazon(?:$| (?:mktpl|mark\b|marketplace|reta)|\.com)/i, 'Amazon'], [/^amazon groce/i, 'Amazon Grocery'],
   ];
   const letters = (t) => String(t).toLowerCase().replace(/[^a-z]/g, '');
   const SAME_COMPANY = /^(?:market|stores?|shop(?:use?)?|online(?:uc)?|ecomm(?:erce)?)$/;

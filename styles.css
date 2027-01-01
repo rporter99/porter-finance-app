@@ -104,7 +104,9 @@ h1 { font-size: 30px; font-weight: 800; margin: 0; letter-spacing: -0.03em; tran
 /* Scrolled: frosted, compact, title centered */
 .topbar.compact { justify-content: flex-end; background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(22px); backdrop-filter: saturate(180%) blur(22px);
   box-shadow: 0 0.5px 0 var(--line); padding-top: calc(env(safe-area-inset-top) + 8px); padding-bottom: 8px; }
-.topbar.compact h1 { font-size: 17px; letter-spacing: -0.01em; font-weight: 600; position: absolute; left: 0; right: 0; text-align: center; pointer-events: none; }
+.topbar.compact h1, .topbar.has-back h1 { font-size: 17px; letter-spacing: -0.01em; font-weight: 600; position: absolute; left: 0; right: 0; text-align: center; pointer-events: none; }
+.topbar.has-back { justify-content: space-between; }
+.topbar.has-back h1 { padding: 0 calc(34% + 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-btn { background: none; border: 0; padding: 8px; color: var(--accent); border-radius: 50%; }
 .icon-btn.spinning svg { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -146,7 +148,8 @@ button.row:active, .tx:active, .budget-item:active, .goal-row:active, .all-cat:a
 .budget-item { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 12px 0; border-bottom: 0.5px solid var(--line); }
 .chev { color: var(--faint); margin-left: 2px; }
 .month-select { margin: 0 0 4px; }
-.back-btn { background: none; border: 0; color: var(--accent); font-size: 17px; padding: 4px 0 12px; }
+/* Back: in the top bar, so it stays in reach however far the page is scrolled. */
+.back-btn { background: none; border: 0; color: var(--accent); font-size: 17px; min-height: 38px; padding: 0 8px 0 0; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; position: relative; z-index: 1; }
 .budget-item:last-child { border-bottom: 0; }
 .budget-top { display: flex; justify-content: space-between; gap: 12px; }
 .bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; margin-top: 8px; }
@@ -215,6 +218,8 @@ select { appearance: none; -webkit-appearance: none; padding-right: 28px;
 @keyframes fade-in { from { opacity: 0; } }
 .sheet-handle { width: 36px; height: 5px; border-radius: 3px; background: var(--faint); opacity: 0.45; margin: 0 auto 4px; }
 .sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.sheet-head > :not(.sheet-back):not(.sheet-actions) { flex: 1; min-width: 0; }
+.sheet-back { flex: none; font-size: 17px; padding: 0 4px 0 0; }
 .sheet-title { font-weight: 600; font-size: 17px; }
 .text-btn { background: none; border: 0; color: var(--accent); padding: 2px 0; }
 .cat-list { overflow-y: auto; -webkit-overflow-scrolling: touch; }

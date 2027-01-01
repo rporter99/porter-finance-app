@@ -39,6 +39,8 @@ iPhone (home-screen web app)                 Google                      Google 
 7. **Panels and flows**: transaction panel (category, note, Ask, Split), review queue, goal form, budget form, manual-value form, Face ID lock, pull-to-refresh.
 8. **Events**: `bind()` attaches one delegated click handler per screen; `start()` runs the sign-in / sheet-link / lock sequence.
 
+**Going back**: every tap that opens a closer look calls `leaveFor` first, which remembers the page and its scroll position for that tab. The "‹ …" button in the top bar (`goBack`) returns to it, one level at a time. Slide-up panels have their own "‹ Back".
+
 ## Data flow for one edit
 
 Tap a transaction → panel opens with its category list → choose a category → `savePanel` updates the in-memory transaction and re-renders immediately → `source.setFields` locates the row by Transaction ID (the sheet gains rows as Tiller fills it), writes the cell(s) with one `values:batchUpdate` → on failure the local change is rolled back and a toast explains. Loads that overlap a write are discarded and re-run after it, so a stale read never undoes a fresh edit.

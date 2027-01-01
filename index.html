@@ -46,6 +46,7 @@
   <!-- Main app -->
   <div id="app" hidden>
     <header class="topbar">
+      <button id="back-btn" class="back-btn" hidden></button>
       <h1 id="title">Accounts</h1>
       <button id="refresh-btn" class="icon-btn" aria-label="Refresh">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -121,11 +122,12 @@
   <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
     <div class="sheet-handle"></div>
     <div class="sheet-head">
+      <button id="sheet-close" class="text-btn sheet-back">‹ Back</button>
       <div>
         <div id="sheet-title" class="sheet-title"></div>
         <div id="sheet-sub" class="muted small"></div>
       </div>
-      <div class="sheet-actions"><button id="sheet-close" class="text-btn">Cancel</button><button id="sheet-save" class="btn-mini" hidden>Save ✓</button></div>
+      <div class="sheet-actions"><button id="sheet-save" class="btn-mini" hidden>Save ✓</button></div>
     </div>
     <div id="tx-extras" class="tx-extras" hidden>
       <div class="extras-row" id="split-row"><span class="muted small">Two categories?</span><button id="split-open" class="chip small-chip">Split</button></div>
@@ -141,7 +143,7 @@
   <div id="vendor-backdrop" class="sheet-backdrop" hidden></div>
   <div id="vendor-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="vendor-title" hidden>
     <div class="sheet-handle"></div>
-    <div class="sheet-head"><div id="vendor-title" class="sheet-title">Vendor</div><button id="vendor-cancel" class="text-btn">Cancel</button></div>
+    <div class="sheet-head"><button id="vendor-cancel" class="text-btn sheet-back">‹ Back</button><div id="vendor-title" class="sheet-title">Vendor</div></div>
     <input id="vendor-search" type="search" placeholder="Find a vendor" aria-label="Find a vendor" autocomplete="off" autocorrect="off" spellcheck="false">
     <div id="vendor-list" class="cat-list"></div>
   </div>
@@ -150,7 +152,7 @@
   <div id="goal-backdrop" class="sheet-backdrop" hidden></div>
   <div id="goal-sheet" class="sheet goal-sheet" role="dialog" aria-modal="true" aria-labelledby="goal-title" hidden>
     <div class="sheet-handle"></div>
-    <div class="sheet-head"><div id="goal-title" class="sheet-title">New savings goal</div><button id="goal-cancel" class="text-btn">Cancel</button></div>
+    <div class="sheet-head"><button id="goal-cancel" class="text-btn sheet-back">‹ Back</button><div id="goal-title" class="sheet-title">New savings goal</div></div>
     <label class="field"><span>Name</span><input id="goal-name" type="text" placeholder="Vacation" autocomplete="off"></label>
     <label class="field"><span>Target amount</span><input id="goal-target" type="text" inputmode="decimal" placeholder="5000"></label>
     <label class="field"><span>Target date</span><input id="goal-date" type="month"></label>
@@ -164,7 +166,7 @@
   <div id="trip-backdrop" class="sheet-backdrop" hidden></div>
   <div id="trip-sheet" class="sheet goal-sheet" role="dialog" aria-modal="true" aria-labelledby="trip-title" hidden>
     <div class="sheet-handle"></div>
-    <div class="sheet-head"><div id="trip-title" class="sheet-title">New trip</div><button id="trip-cancel" class="text-btn">Cancel</button></div>
+    <div class="sheet-head"><button id="trip-cancel" class="text-btn sheet-back">‹ Back</button><div id="trip-title" class="sheet-title">New trip</div></div>
     <label class="field"><span>Name</span><input id="trip-name" type="text" placeholder="Hawaii" autocomplete="off"></label>
     <label class="field"><span>First day</span><input id="trip-start" type="date"></label>
     <label class="field"><span>Last day</span><input id="trip-end" type="date"></label>
@@ -177,7 +179,7 @@
   <div id="budget-backdrop" class="sheet-backdrop" hidden></div>
   <div id="budget-sheet" class="sheet goal-sheet" role="dialog" aria-modal="true" aria-labelledby="budget-title" hidden>
     <div class="sheet-handle"></div>
-    <div class="sheet-head"><div><div id="budget-title" class="sheet-title"></div><div id="budget-sub" class="muted small"></div></div><button id="budget-cancel" class="text-btn">Cancel</button></div>
+    <div class="sheet-head"><button id="budget-cancel" class="text-btn sheet-back">‹ Back</button><div><div id="budget-title" class="sheet-title"></div><div id="budget-sub" class="muted small"></div></div></div>
     <div class="budget-fill"><input id="budget-fill" type="text" inputmode="decimal" placeholder="Same amount" aria-label="Same amount for several months" autocomplete="off">
       <select id="budget-from" aria-label="Which months"></select><button id="budget-fill-btn" class="btn-mini" type="button">Fill</button></div>
     <div id="budget-months" class="budget-months"></div>
@@ -189,7 +191,7 @@
   <div id="split-backdrop" class="sheet-backdrop" hidden></div>
   <div id="split-sheet" class="sheet goal-sheet" role="dialog" aria-modal="true" aria-labelledby="split-title" hidden>
     <div class="sheet-handle"></div>
-    <div class="sheet-head"><div><div id="split-title" class="sheet-title"></div><div id="split-total" class="muted small"></div></div><button id="split-cancel" class="text-btn">Cancel</button></div>
+    <div class="sheet-head"><button id="split-cancel" class="text-btn sheet-back">‹ Back</button><div><div id="split-title" class="sheet-title"></div><div id="split-total" class="muted small"></div></div></div>
     <div class="split-part">
       <div class="field"><span>First part</span><div class="split-amt"><input id="split-amt1" type="text" inputmode="decimal" placeholder="Amount" aria-label="First part amount"><button id="split-half" class="chip small-chip" type="button">Half</button></div></div>
       <label class="field"><span>Category</span><select id="split-cat1"></select></label>
@@ -206,7 +208,7 @@
   <div id="manual-backdrop" class="sheet-backdrop" hidden></div>
   <div id="manual-sheet" class="sheet goal-sheet" role="dialog" aria-modal="true" aria-labelledby="manual-title" hidden>
     <div class="sheet-handle"></div>
-    <div class="sheet-head"><div><div id="manual-title" class="sheet-title"></div><div id="manual-sub" class="muted small"></div></div><button id="manual-cancel" class="text-btn">Cancel</button></div>
+    <div class="sheet-head"><button id="manual-cancel" class="text-btn sheet-back">‹ Back</button><div><div id="manual-title" class="sheet-title"></div><div id="manual-sub" class="muted small"></div></div></div>
     <label class="field"><span>New value</span><input id="manual-value" type="text" inputmode="decimal" autocomplete="off"></label>
     <p id="manual-error" class="error" hidden></p>
     <button id="manual-save" class="btn-primary">Save value</button>

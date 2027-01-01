@@ -35,7 +35,7 @@
     picking: false,
     pendingAsk: false,
     splitting: null,
-    txFrom: null,        // 'home' when Transactions was opened from an account on Accounts
+    back: {},            // per tab: the pages to return to, newest last (see leaveFor)
     manualEditing: null, // manual account open in the value form     // transaction open in the split form   // Ask toggle in the open transaction panel, not saved until ✓
     budgetMonth: '',     // 'YYYY-MM' picked on the Budget screen; '' means this month
     connBank: null,      // bank open on the Connections screen, if any
@@ -148,6 +148,7 @@
       sessionStorage.setItem(UI_KEY, JSON.stringify({
         tab: state.tab, budgetMonth: state.budgetMonth, budgetView: state.budgetView, budgetYear: state.budgetYear, month: state.month, account: state.account, sort: state.sort,
         insView: state.insView, insTrip: state.insTrip, insMonth: state.insMonth, insSpan: state.insSpan, insYear: state.insYear, insPeriod: state.insPeriod, insWorthView: state.insWorthView, insTarget: state.insTarget,
+        budgetCat: state.budgetCat, chartFull: state.chartFull, connBank: state.connBank, show: state.show, back: state.back,
       }));
     } catch (_) { /* ignore */ }
   }
@@ -1180,11 +1181,50 @@
 
   const TITLES = { home: 'Accounts', budget: 'Budget', insights: 'Insights', tx: 'Transactions', connections: 'To do' };
 
+  // ---- Back: everything that opens a closer look calls leaveFor first, and the button in the top
+  // bar returns to that page as it was: same month, filters, open lists and scroll position.
+  const PAGE_KEYS = ['tab', 'budgetCat', 'chartFull', 'chartOpen', 'chartRange', 'chartScope', 'budgetMonth', 'budgetView', 'budgetYear', 'connBank',
+    'insView', 'insMonth', 'insSpan', 'insPeriod', 'insAgainst', 'insBy', 'insTarget', 'insPick', 'insYear', 'insOpen', 'insTrip', 'insWorth', 'insWorthView', 'insPaid', 'billsOnly',
+    'account', 'month', 'show', 'search', 'sort', 'limit'];
+  const backList = (tab = state.tab) => (state.back[tab] = state.back[tab] || []);
+  function leaveFor(label, tab = state.tab) {
+    backList(tab).push({ label, y: window.scrollY, at: JSON.parse(JSON.stringify(Object.fromEntries(PAGE_KEYS.map((k) => [k, state[k]])))) });
+  }
+  function goBack() {
+    const page = backList().pop();
+    if (!page) return;
+    Object.assign(state, page.at);
+    $('tx-search').value = state.search;
+    $('search-clear').hidden = !state.search;
+    fillFilters();
+    render();
+    window.scrollTo(0, page.y);
+  }
+  // What the open page is called in the top bar next to the back button.
+  function pageTitle() {
+    const t = state.insTarget;
+    if (state.tab === 'budget') return state.budgetCat || (state.chartFull ? 'Where it went' : '');
+    if (state.tab === 'connections') return state.connBank;
+    if (state.tab === 'tx') return state.account ? acctLabel(state.account) : state.show === 'uncat' ? 'Needs category' : '';
+    if (state.tab === 'insights' && state.insView === 'trends') return t.merchant ? insModel().vendorNames.get(t.merchant) : t.cat;
+    if (state.tab === 'insights' && state.insTrip) return ((state.data.trips || []).find((x) => x.row === state.insTrip) || {}).name;
+    return '';
+  }
+  function updateBack() {
+    const list = backList(), page = list[list.length - 1], b = $('back-btn');
+    b.hidden = !page;
+    b.textContent = page ? `‹ ${page.label}` : '';
+    if (page) b.setAttribute('aria-label', `Back to ${page.label}`);
+    document.querySelector('.topbar').classList.toggle('has-back', !!page);
+    $('title').textContent = (page && String(pageTitle() || '').trim()) || TITLES[state.tab];
+  }
+
   function render() {
     $('title').textContent = TITLES[state.tab];
     document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
     for (const t of Object.keys(TITLES)) $('view-' + t).hidden = t !== state.tab;
     if (!state.data) return;
+    updateBack();
     if (state.tab === 'home') renderHome();
     if (state.tab === 'budget') renderBudget();
     if (state.tab === 'insights') renderInsights();
@@ -1531,6 +1571,7 @@
   }
 
   function renderBudget() {
+    updateBack();
     checkBudgetMonth();
     if (state.budgetView === 'year' && !state.budgetCat && !state.chartFull) { renderBudgetYear(); return; }
     if (state.budgetCat) { renderBudgetDetail(state.budgetCat); return; }
@@ -1896,8 +1937,7 @@
     const sel = open && slices.find((sl) => sl.name === open);
     const arcs = arcsHtml(slices, total, (sl) => ` data-chart-cat="${esc(sl.name)}"${open && sl.name !== open ? ' opacity="0.25"' : ''}`);
     const from = state.chartRange === 'year' ? month.slice(0, 4) + '-01' : month;
-    let html = `<button class="back-btn" id="chart-back">‹ Budget</button>`;
-    html += budgetMonthSelect();
+    let html = budgetMonthSelect();
     html += `<div class="card donut-card"><div class="donut-head">${rangeSeg()}</div>`;
     if (!rows.length) {
       $('view-budget').innerHTML = html + emptyHtml('chart', `No spending in ${esc(chartLabel(month))}`) + '</div>';
@@ -1939,8 +1979,7 @@
     const w = budget > 0 ? Math.min(100, Math.max(0, (spent / budget) * 100)) : (spent > 0 || budget < 0 ? 100 : 0);
     const label = monthLabel(month);
 
-    let html = `<button class="back-btn" id="budget-back">‹ Budget</button>
-      <div class="hero photo photo-budget"><div class="label">${esc(name)} · ${label}</div>
+    let html = `<div class="hero photo photo-budget"><div class="label">${esc(name)} · ${label}</div>
       <div class="big ${over ? 'neg' : ''}">${fmt0(spent)} <span class="muted small" style="font-weight:400">${fund ? 'spent' : `of ${fmt0(budget)}`}</span></div>
       <div class="small ${over ? 'neg' : 'muted'}">${has ? (isOver ? fmt0(spent - budget) + ' over' : fmt0(budget - spent) + ' left') : fund ? `Paid from ${esc(fund.name)} savings` : 'No budget set'} · ${list.length} transaction${list.length === 1 ? '' : 's'}</div>
       ${fund ? '' : `<div class="bar progress-total ${budgetStatus(spent, budget)}"><i style="width:${w}%"></i></div>`}</div>`;
@@ -1993,6 +2032,7 @@
     <div class="big">${big}</div><div class="small ${cls || 'muted'}">${sub}</div></div>`;
 
   function renderInsights() {
+    updateBack();
     const v = state.insView;
     const md = insModel();
     // Picks that mean "now" are kept that way, so they move on with the month and the year.
@@ -2213,7 +2253,7 @@
     const r = tripOf(md, t), going = t.end >= md.today, days = `${r.days} day${r.days === 1 ? '' : 's'}`;
     const hero = insHero(`${esc(t.name)} · ${tripDates(t)}`, fmt0(r.total), t.start > md.today ? 'Paid before the trip' : `${going ? 'So far' : days} · ${fmt0(going ? r.total / Math.max(1, Math.round((Date.parse(md.today) - Date.parse(t.start)) / 864e5) + 1) : r.perDay)} a day`);
     const pick = (x, label, counted, why) => `<div class="trip-tx">${txRowHtml(x, dayLabel(x.date) + (why ? ` · ${why}` : ''))}${x.id ? `<button class="btn-mini${counted ? '' : ' ghost'}" data-tripset="${counted ? 'in' : 'out'}" data-tid="${esc(x.id)}" aria-label="${label} ${esc(x.desc)}">${label}</button>` : ''}</div>`;
-    let html = '<button class="back-btn" id="trip-back">‹ All trips</button>';
+    let html = '';
     if (r.saved) {
       const max = Math.max(1, ...r.categories.map((c) => c.total));
       html += `<div class="section-label"><span>By category</span><span>${fmt0(r.total)}</span></div><div class="card">${r.categories.map((c) => `<div class="budget-item"><div class="budget-top"><span>${esc(c.name)}</span><span>${fmt0(c.total)}</span></div>
@@ -2275,11 +2315,11 @@
     if (failed) { bad(failed); return; }   // what was typed stays in the form
     closeTripForm();
     toast(deleted ? 'Trip deleted' : 'Trip saved');
-    if (deleted) state.insTrip = 0;
+    if (deleted) { state.insTrip = 0; backList('insights').pop(); }
     await loadData({ quiet: true });
     if (!t && !deleted && state.tab === 'insights' && state.insView === 'trips') {
       const made = (state.data.trips || []).find((x) => x.name === name && x.start === start);
-      if (made) { state.insTrip = made.row; renderInsights(); window.scrollTo(0, 0); }
+      if (made) { leaveFor('Trips'); state.insTrip = made.row; renderInsights(); window.scrollTo(0, 0); }
     }
   }
   // Counts a transaction in a trip or leaves it out, then redraws from the lists the sheet now has.
@@ -2433,7 +2473,6 @@
     }
     const cats = [...new Set([...md.byCat.keys(), ...(target.cat ? [target.cat] : [])])].sort((a, b) => a.localeCompare(b));
     let html = whenHtml(md, one ? month : mode);
-    html += target.merchant ? `<button class="back-btn" id="ins-unmerchant">‹ ${esc(target.cat ? target.cat.trim() : 'All vendors')}</button>` : '';
     html += `<div class="ins-picks">${target.merchant ? '' : `<select id="ins-cat" class="ins-select" aria-label="Category"><option value="">All categories</option>${cats.map((c) => `<option value="${esc(c)}"${c === target.cat ? ' selected' : ''}>${esc(c.trim())}</option>`).join('')}</select>`}
       <button class="ins-select" id="ins-vendor" aria-label="Vendor: ${esc(vendor || 'all')}">${esc(vendor || 'All vendors')}</button></div>
       <select id="ins-acct" class="ins-select" aria-label="Account"><option value="">All accounts</option>${insAccounts().map((x) => `<option value="${esc(x.key)}"${x.key === target.acct ? ' selected' : ''}>${esc(insAcctName(x.key))}</option>`).join('')}</select>`;
@@ -2678,6 +2717,14 @@
       : emptyHtml('search', 'No matching vendors');
   }
 
+  const INS_NAMES = { forecast: 'Forecast', trends: 'Trends', year: 'Year', compare: 'Compare', worth: 'Net worth', bills: 'Bills', review: 'Review', trips: 'Trips' };
+  const leaveInsights = () => leaveFor(String((state.insView === 'trends' || state.insTrip ? pageTitle() : '') || INS_NAMES[state.insView]).trim());
+  // Choosing "All" in a Trends picker undoes the pick, so the page before it isn't kept to go back to.
+  function dropPick(key) {
+    const list = backList(), at = (list[list.length - 1] || {}).at;
+    if (at && at.insView === 'trends' && !at.insTarget[key]) list.pop();
+  }
+
   function bindInsights() {
     $('vendor-cancel').onclick = closeVendors;
     $('vendor-backdrop').onclick = closeVendors;
@@ -2686,6 +2733,7 @@
       const b = e.target.closest('[data-vendor]');
       if (!b) return;
       closeVendors();
+      if (!b.dataset.vendor) dropPick('merchant'); else if (!state.insTarget.merchant) leaveInsights();
       openTrend(target({ merchant: b.dataset.vendor, cat: state.insTarget.cat || '' }));
     };
     const view = $('view-insights');
@@ -2708,16 +2756,17 @@
         setTripItem(state.insTrip, b.dataset.tid, b.dataset.tripset === 'in').then((ok) => { if (!ok) redraw(); });
         return;
       }
-      if ((b = hit('[data-trip]'))) { state.insView = 'trips'; state.insTrip = Number(b.dataset.trip); state.insOpen = {}; redraw(); window.scrollTo(0, 0); return; }
+      if ((b = hit('[data-trip]'))) { leaveInsights(); state.insView = 'trips'; state.insTrip = Number(b.dataset.trip); state.insOpen = {}; redraw(); window.scrollTo(0, 0); return; }
       if (hit('#trip-add')) { openTripForm(null); return; }
       if (hit('#trip-edit')) { openTripForm(state.data.trips.find((t) => t.row === state.insTrip)); return; }
       if (hit('#trip-older')) { loadOlderHistory(); return; }
-      if (hit('#trip-back')) { state.insTrip = 0; redraw(); window.scrollTo(0, 0); return; }
       if ((b = hit('[data-bills]'))) { state.billsOnly = b.dataset.bills; redraw(); return; }
       if ((b = hit('[data-ins]'))) {
         // In January the year worth reviewing is the one that just ended.
         if (b.dataset.ins === 'review' && state.insView !== 'review' && !state.insYear) { const md = insModel(), last = String(Number(md.month.slice(0, 4)) - 1); if (md.month.slice(5) === '01' && INS.yearsOf(md).includes(last)) state.insYear = last; }
         state.insTrip = 0;
+        state.back.insights = [];
+        state.insTarget = { cat: '', acct: state.insTarget.acct || '' };   // the switch always opens a whole screen
         state.insView = b.dataset.ins; state.insOpen = {}; state.insPick = ''; redraw(); window.scrollTo(0, 0); return; }
       if ((b = hit('[data-when]'))) { setWhen(b.dataset.when); return; }
       if ((b = hit('[data-period]'))) { state.insPeriod = b.dataset.period; state.insOpen = {}; redraw(); return; }
@@ -2746,15 +2795,17 @@
       if (hit('#ins-vendor')) { openVendors(); return; }
       if (hit('#ins-paid')) { state.insPaid = !state.insPaid; redraw(); return; }
       if (hit('#whatif-clear')) { state.whatIf = {}; state.whatIfPick = ''; redraw(); return; }
-      if (hit('#ins-unmerchant')) { openTrend(target({ cat: state.insTarget.cat || '' })); return; }
-      if ((b = hit('[data-trend]'))) { openTrend(target({ cat: b.dataset.trend }), spanFrom()); return; }
-      if ((b = hit('[data-merchant]'))) { openTrend(target({ merchant: b.dataset.merchant, cat: state.insView === 'trends' ? state.insTarget.cat : '' }), spanFrom()); return; }
+      if ((b = hit('[data-trend]'))) { leaveInsights(); openTrend(target({ cat: b.dataset.trend }), spanFrom()); return; }
+      if ((b = hit('[data-merchant]'))) { leaveInsights(); openTrend(target({ merchant: b.dataset.merchant, cat: state.insView === 'trends' ? state.insTarget.cat : '' }), spanFrom()); return; }
       if ((b = hit('.tx'))) openSheet(state.data.txns[Number(b.dataset.idx)]);
     };
     view.onchange = (e) => {
       if (e.target.id === 'ins-month') { state.insMonth = e.target.value; redraw(); }
       if (e.target.id === 'ins-when') setWhen(e.target.value);
-      if (e.target.id === 'ins-cat') openTrend(target({ cat: e.target.value }));
+      if (e.target.id === 'ins-cat') {
+        if (!e.target.value) dropPick('cat'); else if (!state.insTarget.cat) leaveInsights();
+        openTrend(target({ cat: e.target.value }));
+      }
       if (e.target.id === 'ins-acct') openTrend({ ...state.insTarget, acct: e.target.value });
       if (e.target.id === 'whatif-add') {
         state.whatIfPick = e.target.value;
@@ -2876,8 +2927,9 @@
 
   // Opens the Transactions tab showing one account's transactions (tapped on Accounts).
   function openAccount(key) {
+    state.back.tx = [];
+    leaveFor('Accounts', 'tx');
     state.account = key;
-    state.txFrom = 'home';   // show a "‹ Accounts" button to get back in one tap
     state.month = '';
     state.show = '';
     state.search = '';
@@ -2915,18 +2967,18 @@
     const uncat = state.data.txns.filter((t) => t.date.startsWith(month) && !t.category && !t.reviewed).length;
     const queue = reviewQueue().length;
     const monthName = monthLabel(month);
-    const back = state.txFrom === 'home' && state.account ? `<button class="back-btn" id="tx-back">‹ Accounts</button>` : '';
     // Small print only (no big headline, so the photo shows): how many wait for review, and the
     // month's uncategorized count as a link.
     const uncatLink = uncat ? `<button class="hero-count" id="uncat-show" aria-label="Show transactions that need a category">
       <span class="small warn">${uncat} in ${esc(monthName.split(' ')[0])} need${uncat === 1 ? 's' : ''} a category ›</span></button>` : '';
-    $('tx-hero').innerHTML = `${back}<div class="hero photo photo-transactions"><div class="label">${monthName}</div>
+    $('tx-hero').innerHTML = `<div class="hero photo photo-transactions"><div class="label">${monthName}</div>
       ${queue ? `<div class="small">${queue} to review</div>${uncatLink}
       <button class="hero-btn" id="review-open">Review</button>`
         : uncatLink || '<div class="small">Everything is categorized</div>'}</div>`;
   }
 
   function renderTx() {
+    updateBack();
     renderTxHero();
     renderTxControls();
     const list = filteredTx();
@@ -3143,6 +3195,7 @@
   }
 
   function renderConnections() {
+    updateBack();
     if (state.connBank) { renderBankDetail(state.connBank); return; }
     const groups = connectionGroups();
     const fix = groups.filter((g) => g.status === 'fix');
@@ -3385,9 +3438,8 @@
 
   function renderBankDetail(name) {
     const g = connectionGroups().find((x) => x.name === name);
-    if (!g) { state.connBank = null; renderConnections(); return; }
-    let html = `<button class="back-btn" id="conn-back">‹ To do</button>
-      <div class="hero photo photo-connections conn-summary"><div class="big-sm">${esc(g.name)}</div>
+    if (!g) { state.connBank = null; state.back.connections = []; renderConnections(); return; }
+    let html = `<div class="hero photo photo-connections conn-summary"><div class="big-sm">${esc(g.name)}</div>
       <div class="small">${STATUS_TAG[g.status]} <span class="muted">last update ${agoDays(g.days)}</span></div></div>
       <div class="section-label">Accounts</div><div class="card">`;
     for (const a of g.accts.sort((x, y) => (y.days ?? 9999) - (x.days ?? 9999))) {
@@ -4041,12 +4093,13 @@
       }
       startSignIn(false);
     };
+    $('back-btn').onclick = goBack;
     $('refresh-btn').onclick = () => loadData({ quiet: true });
     $('sheet-connect').onclick = connectSheet;
     document.querySelectorAll('.tabbar button').forEach((b) => {
       b.onclick = () => {
         if (b.dataset.tab === 'budget') { state.budgetCat = null; state.chartFull = false; state.budgetView = 'month'; }
-        if (b.dataset.tab === 'tx') state.txFrom = null;
+        if (b.dataset.tab !== 'insights') state.back[b.dataset.tab] = [];   // Insights reopens where it was
         if (b.dataset.tab === 'insights') { state.insPick = ''; state.insOpen = {}; }
         if (b.dataset.tab === 'connections') state.connBank = null;
         state.tab = b.dataset.tab;
@@ -4090,7 +4143,7 @@
       if (!c) return;
       if (c.dataset.clear === 'month') state.month = '';
       if (c.dataset.clear === 'show') state.show = '';
-      if (c.dataset.clear === 'account') { state.account = ''; state.txFrom = null; }
+      if (c.dataset.clear === 'account') { state.account = ''; state.back.tx = []; }
       if (c.dataset.clear === 'sort') state.sort = 'date';
       state.limit = PAGE_SIZE;
       fillFilters();
@@ -4115,7 +4168,9 @@
       if (e.target.id === 'budget-pick') {
         const name = e.target.value;
         if (state.budgetView === 'year' && !state.budgetCat) { e.target.value = ''; openBudgetForm(name); return; }
-        state.budgetCat = name || null;
+        if (!name) { if (backList().length) goBack(); else { state.budgetCat = null; renderBudget(); } return; }
+        if (!state.budgetCat) leaveFor('Budget');
+        state.budgetCat = name;
         renderBudget();
         window.scrollTo(0, 0);
         return;
@@ -4150,8 +4205,7 @@
       if (scope) { state.chartScope = scope.dataset.scope; state.chartOpen = null; renderBudget(); return; }
       const step = e.target.closest('[data-mstep]');
       if (step) { if (step.dataset.mstep) { state.budgetMonth = step.dataset.mstep; state.chartOpen = null; renderBudget(); } return; }
-      if (e.target.closest('#chart-open')) { state.chartFull = true; state.chartOpen = null; renderBudget(); window.scrollTo(0, 0); return; }
-      if (e.target.closest('#chart-back')) { state.chartFull = false; renderBudget(); window.scrollTo(0, 0); return; }
+      if (e.target.closest('#chart-open')) { leaveFor('Budget'); state.chartFull = true; state.chartOpen = null; renderBudget(); window.scrollTo(0, 0); return; }
       const slice = e.target.closest('[data-chart-cat]');
       if (slice) {
         const name = slice.dataset.chartCat;
@@ -4164,15 +4218,13 @@
         return;
       }
       if (e.target.closest('#carry-toggle')) { toggleCarry(); return; }
-      if (e.target.closest('#budget-back')) { state.budgetCat = null; renderBudget(); window.scrollTo(0, 0); return; }
       const item = e.target.closest('.budget-item');
-      if (item) { state.budgetCat = item.dataset.cat; renderBudget(); window.scrollTo(0, 0); return; }
+      if (item) { leaveFor('Budget'); state.budgetCat = item.dataset.cat; renderBudget(); window.scrollTo(0, 0); return; }
       const tx = e.target.closest('.tx');
       if (tx) openSheet(state.data.txns[Number(tx.dataset.idx)]);
     };
 
     $('view-connections').onclick = (e) => {
-      if (e.target.closest('#conn-back')) { state.connBank = null; renderConnections(); window.scrollTo(0, 0); return; }
       if (e.target.closest('#dup-delete')) { deleteDuplicates(); return; }
       if (e.target.closest('#cat-fix')) { fixCategoryNames(); return; }
       if (e.target.closest('#toggle-healthy')) { state.showHealthy = !state.showHealthy; renderConnections(); return; }
@@ -4183,29 +4235,19 @@
       const rb = e.target.closest('[data-rule]');
       if (rb) { ruleAction(Number(rb.dataset.rule), rb.dataset.act); return; }
       const bank = e.target.closest('.conn-bank');
-      if (bank) { state.connBank = bank.dataset.bank; renderConnections(); window.scrollTo(0, 0); return; }
+      if (bank) { leaveFor('To do'); state.connBank = bank.dataset.bank; renderConnections(); window.scrollTo(0, 0); return; }
       const manual = e.target.closest('[data-manual]');
       if (manual) openManual(manual.dataset.manual);
     };
 
     $('tx-hero').onclick = (e) => {
       if (e.target.closest('#review-open')) { openReview(); return; }
-      if (e.target.closest('#tx-back')) {
-        state.account = '';
-        state.txFrom = null;
-        state.limit = PAGE_SIZE;
-        state.tab = 'home';
-        fillFilters();
-        render();
-        window.scrollTo(0, 0);
-        return;
-      }
       // Tapping the count lists just those transactions for that month.
       if (e.target.closest('#uncat-show')) {
         // The count covers every account, so the list has to as well.
+        if (state.show !== 'uncat') leaveFor(state.account ? acctLabel(state.account) : 'Transactions');
         state.show = 'uncat';
         state.account = state.search = '';
-        state.txFrom = null;
         $('tx-search').value = '';
         $('search-clear').hidden = true;
         if (!state.month) state.month = thisMonth();
