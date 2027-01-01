@@ -2147,8 +2147,8 @@
     if (r.worth) facts.push([`Net worth since ${r.worth.from.month === `${Number(y) - 1}-12` ? `the end of ${Number(y) - 1}` : `the end of ${monthOnly(r.worth.from.month)}`}`, signed(r.worth.to.net - r.worth.from.net)]);
     if (r.full > 1) facts.push([`Lowest month, ${monthOnly(r.low.month)}`, fmt0(r.low.spent)], [`Highest month, ${monthOnly(r.high.month)}`, fmt0(r.high.spent)]);
     if (r.budgeted) facts.push(['Months within budget', `${r.under} of ${r.budgeted}`]);
-    if (r.often && r.often.count > 1) facts.push(['Most visited', `${esc(r.often.name)}, ${r.often.count} times`]);
-    html += `<div class="card ins-card"><div class="ins-pick first"><b>The year at a glance</b></div><div class="ins-lines">${facts.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div></div>`;
+    html += `<div class="card ins-card"><div class="ins-pick first"><b>The year at a glance</b></div><div class="ins-lines">${facts.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>${r.often.length ? `
+      <div class="ins-pick"><b>Most visited</b></div><div class="ins-lines">${r.often.map((v) => `<div><span>${esc(v.name)}</span><b>${v.count} times</b></div>`).join('')}</div>` : ''}</div>`;
     const top = r.categories.slice(0, 6), max = top[0].total;
     html += `<div class="section-label"><span>Biggest categories</span><span>${y}</span></div><div class="card">${top.map((c) => `<button class="budget-item" data-trend="${esc(c.name)}"><div class="budget-top"><span>${esc(c.name.trim())}</span><span>${fmt0(c.total)} <span class="chev">›</span></span></div>
       <div class="bar"><i style="width:${((c.total / max) * 100).toFixed(1)}%"></i></div><div class="pace">${Math.round((c.total / Math.max(1, r.spent)) * 100)}% of spending</div></button>`).join('')}</div>`;

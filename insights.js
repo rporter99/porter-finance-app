@@ -492,7 +492,7 @@ window.Insights = (() => {
     return { year: y, months, full: full.length, done: y < md.month.slice(0, 4) || (md.month === `${y}-12` && lastDay), spent, income, saved: income - spent, categories, changed,
       before: prev.ok ? prev.was : null,
       vendors: [...vendors.values()].filter((v) => v.total > 0.5).sort((a, b) => b.total - a.total),
-      often: [...vendors.values()].sort((a, b) => b.count - a.count)[0] || null,
+      often: [...vendors.values()].filter((v) => v.count > 1).sort((a, b) => b.count - a.count || b.total - a.total).slice(0, 5),
       biggest: mine.filter((t) => t.amount < 0).sort((a, b) => a.amount - b.amount).slice(0, 5),
       low: byMonth[0] || null, high: byMonth[byMonth.length - 1] || null,
       under: budgeted.filter((m) => totalIn(md, m) < totalBudget(md, m) + 10).length, budgeted: budgeted.length,
