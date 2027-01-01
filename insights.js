@@ -214,6 +214,21 @@ window.Insights = (() => {
       return { name: g.name, cats, amount: cats.length ? sum(cats.map((c) => c.budgets[month] || 0)) : g.target };
     });
   }
+  // The year as budgeted: each month's income less spending less savings, and the running total from
+  // $0 on January 1. Same amounts as the card under the Budget photo (plain budgets, no carry-over).
+  // Empty unless every month has both an income and a spending budget.
+  function yearPlan(data, y) {
+    const shown = data.categories.filter((c) => !c.hidden), at = (list, m) => sum(list.map((c) => (c.budgets || {})[m] || 0));
+    const income = shown.filter((c) => /income/i.test(c.type)), spending = shown.filter((c) => /expense/i.test(c.type) && !fundOf(data, c));
+    let run = 0;
+    const points = monthRange(`${y}-01`, `${y}-12`).map((m) => {
+      const p = { month: m, income: at(income, m), spending: at(spending, m), saved: sum(savingsPlan(data, m).map((g) => g.amount)) };
+      p.left = p.income - p.spending - p.saved;
+      p.run = run += p.left;
+      return p;
+    });
+    return points.every((p) => p.income && p.spending) ? points : [];
+  }
   const asideCats = (data) => new Set(data.categories.filter((c) => /expense/i.test(c.type) && !c.hidden && fundOf(data, c)).map((c) => c.name));
   const endsWith = (number, digits) => String(number || '').replace(/\D/g, '').endsWith(digits);
   // Moved into a savings account in a month: transfers in less transfers out. Trades and card
@@ -841,5 +856,5 @@ window.Insights = (() => {
     return { year: y, ok: true, start, end: points[points.length - 1].v, budget, work, growth, points };
   }
 
-  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savingsPlan, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savingsPlan, yearPlan, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();

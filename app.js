@@ -2525,7 +2525,47 @@
     else if (r.budgetMonths) html += `<div class="footnote">The budget comparison shows once every month of ${y} has a budget.</div>`;
     if (r.estimated) html += `<div class="footnote">${md.done.length ? `Estimated months use your average of the last ${Math.min(12, md.done.length)} full month${md.done.length === 1 ? '' : 's'}.` : 'Estimates start once there is a full month of history.'}</div>`;
     html += `<button class="show-more" data-trend="">See ${y} spending by category ›</button>`;
-    return { hero, html: html + insYearEndHtml(md) + insWhatIfHtml(md) };
+    return { hero, html: html + insYearPlanHtml(y, sel) + insYearEndHtml(md) + insWhatIfHtml(md) };
+  }
+
+  // The year's budget by month: what each month leaves over or falls short, and the running total.
+  function insYearPlanHtml(y, sel) {
+    const pts = INS.yearPlan(state.data, y);
+    if (!pts.length) return '';
+    const cur = pts.find((p) => p.month === sel) || pts[0], end = pts[11].run, open = !!state.insOpen.plan;
+    const short = (v) => Math.round(v) < 0, word = (v) => `${fmt0(Math.abs(v))} ${short(v) ? 'short' : 'left over'}`;
+    const low = pts.filter((p) => short(p.left)).length;
+    const line = (k, v, cls = '') => `<div><span>${k}</span><b class="${cls}">${v}</b></div>`;
+    return `<div class="section-label" data-list="plan"><span>Budget by month</span><span>${y}</span></div><div class="card ins-card">
+      <div class="ins-key"><span><i class="k-ok"></i>Left over</span><span><i class="k-over"></i>Short</span></div>
+      ${signedHtml(pts, 'left', cur.month, `Left over or short each month of ${y}`, word)}
+      <div class="ins-key plan-run"><span><i class="k-line k-typ"></i>Running total</span></div>
+      ${signedHtml(pts, 'run', cur.month, `Running total through ${y}`, signed, true)}
+      <div class="ins-pick"><b>${monthOnly(cur.month)}</b><span class="${short(cur.left) ? 'neg' : ''}">${word(cur.left)}</span></div>
+      <div class="ins-lines">${line('Income', fmt0(cur.income))}${line('Spending', fmt0(cur.spending))}${cur.saved ? line('To savings', fmt0(cur.saved)) : ''}${line('Running total', signed(cur.run), short(cur.run) ? 'neg' : '')}</div>
+      <div class="muted small">${low ? `Short in ${low} of 12 months` : 'No month is short'}. The year ends ${fmt0(Math.abs(end))} ${short(end) ? 'short' : 'ahead'}. Budgeted amounts, starting from $0 on January 1.</div>
+      ${open ? `<table class="plan-table"><thead><tr><th scope="col">Month</th><th scope="col">Left over or short</th><th scope="col">Running total</th></tr></thead><tbody>${pts.map((p) => `<tr><th scope="row">${monthOnly(p.month)}</th><td class="${short(p.left) ? 'neg' : ''}">${signed(p.left)}</td><td class="${short(p.run) ? 'neg' : ''}">${signed(p.run)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+      <button class="show-more" data-more="plan" aria-expanded="${open}">${open ? 'Show less' : 'Show every month'}</button>`;
+  }
+
+  // Monthly amounts that can fall below zero, as bars from the zero line or as one line.
+  function signedHtml(points, key, sel, label, say, asLine) {
+    const vals = points.map((p) => p[key]), lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+    const gap = niceTop(Math.max(hi - lo, 100) / 3.5), from = Math.floor(lo / gap) * gap, to = Math.max(from + gap, Math.ceil(hi / gap) * gap);
+    const base = CH.h - CH.b, y = (v) => base - ((v - from) / (to - from)) * (base - CH.t), step = (CH.w - CH.l - CH.r) / points.length, w = Math.min(24, step - 7);
+    const ticks = []; for (let v = from; v <= to + gap / 2; v += gap) ticks.push(Math.round(v));
+    const mid = (i) => CH.l + step * (i + 0.5);
+    let marks = '', hits = '';
+    points.forEach((p, i) => {
+      const v = p[key], top = y(Math.max(0, v)), name = `${monthLabel(p.month)}: ${say(v)}`;
+      if (p.month === sel) marks += `<rect class="ch-sel" x="${(CH.l + step * i).toFixed(1)}" y="${CH.t - 6}" width="${step.toFixed(1)}" height="${CH.h - CH.t + 6}" rx="6"/>`;
+      if (!asLine) marks += `<rect class="${v < 0 ? 'ch-over' : 'ch-ok'}" x="${(mid(i) - w / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.abs(y(v) - y(0)).toFixed(1)}" rx="2"/>`;
+      hits += `<text class="ch-t${p.month === sel ? ' on' : ''}" x="${mid(i).toFixed(1)}" y="${CH.h - 5}" text-anchor="middle">${monthShort(p.month)[0]}</text>
+        <rect class="ch-hit" data-pick="${p.month}" x="${(CH.l + step * i).toFixed(1)}" y="0" width="${step.toFixed(1)}" height="${CH.h}" role="button" aria-label="${esc(name)}"><title>${esc(name)}</title></rect>`;
+    });
+    const si = points.findIndex((p) => p.month === sel);
+    if (asLine) marks += `<polyline class="ch-line s2" points="${vals.map((v, i) => `${mid(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"/><circle class="ch-end s2" cx="${mid(si).toFixed(1)}" cy="${y(vals[si]).toFixed(1)}" r="4"/>`;
+    return `<svg class="chart" viewBox="0 0 ${CH.w} ${CH.h}" role="group" aria-label="${esc(label)}">${gridHtml(y, ticks)}<line class="ch-zero" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>${marks}${hits}</svg>`;
   }
 
   // Savings and investments at the year end if every month left lands on budget.

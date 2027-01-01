@@ -689,6 +689,8 @@ button.acct-row { font: inherit; color: inherit; }
 .ch-s1 { fill: var(--s1); }
 .ch-s2 { fill: var(--s2); }
 .ch-over { fill: var(--bar-over); }
+.ch-ok { fill: var(--bar-ok); }
+.ch-zero { stroke: var(--faint); stroke-width: 1; }
 .ch-s1.est, .ch-s2.est { fill-opacity: 0.4; }
 .ch-sel { fill: var(--track); }
 .ch-mark { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 5 3; opacity: 0.6; }
@@ -707,6 +709,14 @@ button.acct-row { font: inherit; color: inherit; }
 .k-s1 { background: var(--s1); }
 .k-s2 { background: var(--s2); }
 .k-over { background: var(--bar-over); }
+.k-ok { background: var(--bar-ok); }
+.plan-run { margin-top: 14px; }
+.plan-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+.plan-table th { font-weight: 400; text-align: left; padding: 6px 0; }
+.plan-table thead th { font-size: 12.5px; color: var(--muted); }
+.plan-table td { font-family: var(--font-num); font-weight: 600; }
+.plan-table td, .plan-table thead th + th { text-align: right; }
+.plan-table tbody tr { border-top: 0.5px solid var(--line); }
 .k-est { background: var(--s1); opacity: 0.4; }
 .ins-key .k-line, .ins-key .k-dot, .ins-key .k-dash { width: 14px; height: 0; border-radius: 0; border-top: 2px solid var(--s1); vertical-align: 4px; }
 .ins-key .k-dot { border-top-style: dotted; }
