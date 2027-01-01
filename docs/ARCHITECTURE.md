@@ -36,7 +36,7 @@ iPhone (home-screen web app)                 Google                      Google 
 4. **State**: one `state` object (current tab, filters, open panels, loaded data). `render()` redraws the current tab from state.
 5. **Loading**: `loadData()` with the write/load race protection (`trackWrites`, `writeSeq`, `reloadQueued`).
 6. **Screens**: `renderHome` (Accounts), `renderBudget` (+ `renderBudgetYear` for editing, `renderBudgetDetail`, `renderChartFull`), `renderInsights` (eight screens: Forecast, Trends, Year, Compare, Net worth, Bills, Review, Trips), `renderTx` (+ hero, controls, list), `renderConnections` (the To do tab, + bank detail). Each builds an HTML string and sets `innerHTML`.
-7. **Panels and flows**: transaction panel (category, note, Ask, Split), review queue, goal form, budget form, manual-value form, Face ID lock, pull-to-refresh.
+7. **Panels and flows**: transaction panel (category, note, Ask, Split), review queue, goal form, event form, budget form, manual-value form, Face ID lock, pull-to-refresh.
 8. **Events**: `bind()` attaches one delegated click handler per screen; `start()` runs the sign-in / sheet-link / lock sequence.
 
 **Going back**: every tap that opens a closer look calls `leaveFor` first, which remembers the page and its scroll position for that tab. The "‹ …" button in the top bar (`goBack`) returns to it, one level at a time. Slide-up panels have their own "‹ Back".
@@ -75,7 +75,7 @@ Only visible Expense and Income categories count, and transactions with no categ
 - The public repo contains no sheet ID, account names, numbers, balances or email addresses. The sheet link is pasted once per phone and kept in `localStorage`.
 - Content Security Policy allows scripts only from the app itself, connections only to Google's Sheets and token endpoints, and images from the app or https (for optional header photos).
 - The app never stores passwords or bank credentials. Tiller holds the bank connections; the app only links out to the Tiller Console.
-- Writes are limited to specific cells (Category, Note, Reviewed, Ask, and one category's monthly budgets), trips and the carry-over setting, appended rows (Goals, Balance History, AutoCat, Removed Duplicates) and the guarded duplicate deletion described in `DATA-SOURCES.md`.
+- Writes are limited to specific cells (Category, Note, Reviewed, Ask, and one category's monthly budgets), trips, an event's name, dates, month paid and cost on the events plan, the carry-over setting, appended rows (Goals, Balance History, AutoCat, Removed Duplicates) and the guarded duplicate deletion described in `DATA-SOURCES.md`.
 
 ## Hosting and versions
 

@@ -97,9 +97,27 @@
 
   const demoDay = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return key(d); };
   const demoTrips = [{ row: 2, name: 'Beach week', start: demoDay(46), end: demoDay(40), added: [], out: [] }];
+  // A made-up year of events, in the same layout as the sheet's "<year> Events" tab.
+  function demoEvents() {
+    const y = new Date().getFullYear(), day = (m, d = 1) => Date.UTC(y, m - 1, d) / 86400000 + 25569, pad = (r) => [...r, ...Array(11 - r.length).fill('')];
+    const rows = [['Event', 'Item', 'Event Date', 'Pay By', 'Cost', 'Already Covered', 'Extra Needed', 'Include', 'Priority', 'Notes', ''],
+      pad(["Cousin's wedding", 'Flights', day(5, 9), day(3), 1800, '', 1800, 'Yes']), pad(['Lake cabin', 'Rental', 'July', day(7), 2400, '', 2400, 'Yes']),
+      pad(['Ski weekend', 'Trip', 'December', day(12), 900, '', 900, 'No']), pad(['New roof', 'Deposit', 'To be decided', '', '', '', 0, 'Yes'])];
+    const ev = { 3: 1800, 7: 2400 };
+    rows.push(pad([]), [...pad([]), 'Monthly plan with carryover'], [...pad([]), 'Month', 'Carried In', 'This Month, No Events', 'This Month, With Events', 'Extra Distribution Needed', 'Carried to Next Month']);
+    let left = 300;
+    for (let m = 1; m <= 12; m++) { const net = (m % 3 === 2 ? 1400 : -350) - (ev[m] || 0), extra = Math.max(0, -(left + net)); rows.push([...pad([]), day(m), left, net + (ev[m] || 0), net, extra, left + net + extra]); left += net + extra; }
+    return window.Insights.parseEvents(rows, String(y), (v) => new Date((v - 25569) * 86400000).toISOString().slice(0, 10));
+  }
   let demoCarry = ['home improvement'];
 
+  let demoPlan = null;
   window.DEMO_SOURCE = {
+    async saveEvent(was, now) {
+      await new Promise((r) => setTimeout(r, 300));
+      demoPlan = { ...demoPlan, items: demoPlan.items.map((i) => (i.row === was.row ? { ...i, ...now } : i.event === was.event ? { ...i, event: now.event } : i)) };
+      return demoPlan;
+    },
     async saveTrip(t) {
       await new Promise((r) => setTimeout(r, 300));
       const i = demoTrips.findIndex((x) => x.row === t.row);
@@ -169,7 +187,7 @@
       const serial = (hoursAgo) => (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours()) - hoursAgo * 3600000) / 86400000 + 25569;
       return {
         hasNote: true, hasReviewed: true, hasAsk: true,
-        goals: demoGoals, trips: demoTrips, carry: demoCarry, balAgo: { a2: { d: (() => { const d = new Date(); d.setDate(d.getDate() - 95); return key(d); })(), v: 16800 } },
+        goals: demoGoals, trips: demoTrips, carry: demoCarry, events: (demoPlan = demoPlan || demoEvents()), balAgo: { a2: { d: (() => { const d = new Date(); d.setDate(d.getDate() - 95); return key(d); })(), v: 16800 } },
         savings: [{ name: 'Travel', digits: accounts[1].number.slice(-4), target: 300 }],
         growth: { rate: 7, invest: [{ who: accounts[4].number.slice(-4), monthly: 1200, rate: 7, work: true }, { who: accounts[5].number.slice(-4), monthly: 400, rate: 7, work: false }],
           loans: [{ who: accounts[7].number.slice(-4), monthly: 2450, rate: 5.5, work: false }] },

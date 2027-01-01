@@ -175,6 +175,21 @@
     <button id="trip-delete" class="text-btn danger-text" hidden>Delete trip</button>
   </div>
 
+  <!-- Change one event on the year's events plan -->
+  <div id="event-backdrop" class="sheet-backdrop" hidden></div>
+  <div id="event-sheet" class="sheet goal-sheet" role="dialog" aria-modal="true" aria-labelledby="event-title" hidden>
+    <div class="sheet-handle"></div>
+    <div class="sheet-head"><button id="event-cancel" class="text-btn sheet-back">‹ Back</button><div><div id="event-title" class="sheet-title">Edit event</div><div id="event-sub" class="muted small"></div></div></div>
+    <label class="field"><span>Name</span><input id="event-name" type="text" autocomplete="off"></label>
+    <label class="field"><span>Amount</span><input id="event-cost" type="text" inputmode="decimal" autocomplete="off"></label>
+    <label class="field"><span>First day</span><input id="event-start" type="date"></label>
+    <label class="field"><span>Last day</span><input id="event-end" type="date"></label>
+    <label class="field"><span>Month paid</span><input id="event-pay" type="month" placeholder="2027-04"></label>
+    <p id="event-note" class="muted small"></p>
+    <p id="event-error" class="error" hidden></p>
+    <button id="event-save" class="btn-primary">Save event</button>
+  </div>
+
   <!-- Change a category's budget for the year -->
   <div id="budget-backdrop" class="sheet-backdrop" hidden></div>
   <div id="budget-sheet" class="sheet goal-sheet" role="dialog" aria-modal="true" aria-labelledby="budget-title" hidden>

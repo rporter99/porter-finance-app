@@ -865,5 +865,51 @@ window.Insights = (() => {
     return { year: y, ok: true, start, end: points[points.length - 1].v, budget, work, growth, points };
   }
 
-  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savingsPlan, yearPlan, planThrough, movedIn, savedIn, transferred, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  // The yearly events plan ("<year> Events" tab): one row per cost under the headings in row 1, and the
+  // month table titled "Monthly plan with carryover" somewhere to its right. Everything is found by heading.
+  const NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function parseEvents(rows, year, dateKey) {
+    const txt = (v) => String(v ?? '').trim(), head = (rows[0] || []).map(txt), col = (n) => head.indexOf(n);
+    const at = { event: col('Event'), item: col('Item'), when: col('Event Date'), pay: col('Pay By'), cost: col('Cost'), on: col('Include'), notes: col('Notes') };
+    if (at.event < 0 || at.cost < 0 || at.pay < 0) return null;
+    const get = (r, c) => (c < 0 ? '' : r[c]);
+    const when = (v) => { if (typeof v !== 'number') return txt(v); const k = dateKey(v), m = NAMES[+k.slice(5, 7) - 1], d = +k.slice(8); return d === 1 ? `${m} ${k.slice(0, 4)}` : `${m} ${d}`; };
+    const items = rows.slice(1).map((r, i) => [r, i + 2]).filter(([r]) => txt(r[at.event])).map(([r, row]) => ({
+      row,
+      event: txt(r[at.event]), item: txt(get(r, at.item)), when: when(get(r, at.when)),
+      pay: txt(r[at.pay]) ? (dateKey(r[at.pay]) || '').slice(0, 7) : '', cost: typeof r[at.cost] === 'number' ? r[at.cost] : null,
+      hidden: /hide in app/i.test(txt(get(r, at.notes))),   // still counted in the month table
+      on: at.on < 0 || txt(r[at.on]) !== 'No',
+    }));
+    const months = [], t = rows.findIndex((r) => r.some((v) => txt(v) === 'Monthly plan with carryover'));
+    if (t >= 0) {
+      const h = (rows[t + 1] || []).map(txt), first = rows[t].findIndex((v) => txt(v) === 'Monthly plan with carryover'), c = (n) => h.indexOf(n, first);
+      const m = { start: c('Carried In'), net: c('This Month, With Events'), extra: c('Extra Distribution Needed'), left: c('Carried to Next Month') };
+      if (Object.values(m).every((n) => n >= 0)) {
+        for (const r of rows.slice(t + 2)) {
+          if (typeof r[first] !== 'number') break;
+          months.push({ month: dateKey(r[first]).slice(0, 7), ...Object.fromEntries(Object.entries(m).map(([k, n]) => [k, Number(r[n]) || 0])) });
+        }
+      }
+    }
+    return { year, cols: at, items, months, extra: months.reduce((n, x) => n + x.extra, 0) };
+  }
+
+  // A trip's first and last day out of what the sheet says ("Mar 20", "May 15 to June 30"), or '' when it
+  // names no day; and `month`, which also understands "Early March".
+  function eventDates(when, year) {
+    const mon = (w) => NAMES.findIndex((n) => w.toLowerCase().startsWith(n.toLowerCase())) + 1, two = (n) => String(n).padStart(2, '0');
+    const days = [...when.matchAll(/\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.? (\d{1,2})(?!\d)(?:, (\d{4}))?/gi)].map((m) => `${m[3] || year}-${two(mon(m[1]))}-${two(m[2])}`);
+    if (/before/i.test(when) || !days.length) {
+      const m = /before/i.test(when) ? null : /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b(?: (\d{4}))?/i.exec(when);
+      return { start: '', end: '', month: m ? `${m[2] || year}-${two(mon(m[1]))}` : '' };
+    }
+    return { start: days[0], end: days[1] || days[0], month: days[0].slice(0, 7) };
+  }
+  function eventWhen(start, end, year) {
+    const one = (k) => `${NAMES[+k.slice(5, 7) - 1]} ${+k.slice(8)}${k.slice(0, 4) === year ? '' : `, ${k.slice(0, 4)}`}`;
+    return !start ? '' : !end || end === start ? one(start) : `${one(start)} to ${one(end)}`;
+  }
+
+  return { START, parseEvents, eventDates, eventWhen, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savingsPlan, yearPlan, planThrough, movedIn, savedIn, transferred, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();

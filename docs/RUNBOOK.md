@@ -77,6 +77,17 @@ Insights → Trips → Add a trip, with the first and last day. Everything spent
 
 The Trips tab keeps each trip's total, categories and charges for good. The app updates them while the trip's transactions are loaded, so don't type in columns F to M. To change a trip from years ago, open it and tap "Load older transactions to change it".
 
+## The year's events plan
+
+Insights → Trips → "<year> events", shown when the sheet has a tab named like "2027 Events". It lists the extra distributions needed and when, every event by the month it is paid, and the month-by-month table with what carries over.
+
+- **Change an event in the app:** tap it and edit the name, amount, first and last day, or month paid. A new name goes on every cost of that event. Moving the first day also moves the month paid when the two were the same month; something paid ahead stays where it is. The totals come back recalculated by the sheet.
+- **Leave an event in or out:** set Include to Yes or No on the tab.
+- **Keep a surprise off the app:** type "Hide in app" in its Notes. It still counts in the totals.
+- **Next year:** duplicate the tab, name it "<next year> Events" and change the months. The app uses the newest year. Keep the headings in row 1 and the title "Monthly plan with carryover".
+
+None of this changes the budget. The tab reads the budget from Categories.
+
 ## Things that have gone wrong, and the fix
 
 **Asked to sign in every launch, or shown the Google account chooser.** The phone has two Google accounts and the app lost its memory of which one to use (usually after re-adding the icon). Sign in once more from the Home Screen app, choosing the right account; it is remembered from then on. The sign-in screen's small gray status line reports whether an account is remembered.
