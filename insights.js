@@ -229,6 +229,11 @@ window.Insights = (() => {
     });
     return points.every((p) => p.income && p.spending) ? points : [];
   }
+  // Those months added up from January through the month given; the running total is the last one's.
+  function planThrough(points, month) {
+    const upTo = points.filter((p) => p.month <= month), add = (k) => sum(upTo.map((p) => p[k]));
+    return { income: add('income'), spending: add('spending'), saved: add('saved'), left: add('left'), run: add('left') };
+  }
   const asideCats = (data) => new Set(data.categories.filter((c) => /expense/i.test(c.type) && !c.hidden && fundOf(data, c)).map((c) => c.name));
   const endsWith = (number, digits) => String(number || '').replace(/\D/g, '').endsWith(digits);
   // Moved into a savings account in a month: transfers in less transfers out. Trades and card
@@ -856,5 +861,5 @@ window.Insights = (() => {
     return { year: y, ok: true, start, end: points[points.length - 1].v, budget, work, growth, points };
   }
 
-  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savingsPlan, yearPlan, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savingsPlan, yearPlan, planThrough, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();

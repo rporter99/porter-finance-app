@@ -711,6 +711,7 @@ button.acct-row { font: inherit; color: inherit; }
 .k-over { background: var(--bar-over); }
 .k-ok { background: var(--bar-ok); }
 .plan-run { margin-top: 14px; }
+.plan-span { margin-top: 12px; }
 .plan-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
 .plan-table th { font-weight: 400; text-align: left; padding: 6px 0; }
 .plan-table thead th { font-size: 12.5px; color: var(--muted); }

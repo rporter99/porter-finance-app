@@ -51,6 +51,7 @@
     insBy: 'cat',        // Compare by 'cat' or 'merchant'
     insTarget: { cat: '' }, // Trends: { cat, merchant, acct }; an empty cat means all spending
     insPick: '',         // month tapped in a chart
+    insPlan: 'month',    // Budget by month on Year shows figures for a 'month', the year to date ('ytd') or the whole 'year'
     insYear: '',         // year picked on Compare and Year; '' means this year
     insOpen: {},         // long lists shown in full: { compare, vendors, txns }
     insPaid: false,      // paid bills listed
@@ -1184,7 +1185,7 @@
   // ---- Back: everything that opens a closer look calls leaveFor first, and the button in the top
   // bar returns to that page as it was: same month, filters, open lists and scroll position.
   const PAGE_KEYS = ['tab', 'budgetCat', 'chartFull', 'chartOpen', 'chartRange', 'chartScope', 'budgetMonth', 'budgetView', 'budgetYear', 'connBank',
-    'insView', 'insMonth', 'insSpan', 'insPeriod', 'insAgainst', 'insBy', 'insTarget', 'insPick', 'insYear', 'insOpen', 'insTrip', 'insWorth', 'insWorthView', 'insPaid', 'billsOnly',
+    'insView', 'insMonth', 'insSpan', 'insPeriod', 'insAgainst', 'insBy', 'insTarget', 'insPick', 'insPlan', 'insYear', 'insOpen', 'insTrip', 'insWorth', 'insWorthView', 'insPaid', 'billsOnly',
     'account', 'month', 'show', 'search', 'sort', 'limit'];
   const backList = (tab = state.tab) => (state.back[tab] = state.back[tab] || []);
   function leaveFor(label, tab = state.tab) {
@@ -2532,16 +2533,21 @@
   function insYearPlanHtml(y, sel) {
     const pts = INS.yearPlan(state.data, y);
     if (!pts.length) return '';
-    const cur = pts.find((p) => p.month === sel) || pts[0], end = pts[11].run, open = !!state.insOpen.plan;
+    // Year to date runs through the current month, so a finished year has only months and the whole year.
+    const now = insToday().slice(0, 7), ongoing = now.startsWith(y), mode = state.insPlan === 'ytd' && !ongoing ? 'year' : state.insPlan;
+    const one = pts.find((p) => p.month === sel) || pts[0], last = mode === 'month' ? one.month : mode === 'ytd' ? now : pts[11].month, first = mode === 'month' ? last : pts[0].month;
+    const cur = mode === 'month' ? one : INS.planThrough(pts, last), end = pts[11].run, open = !!state.insOpen.plan;
     const short = (v) => Math.round(v) < 0, word = (v) => `${fmt0(Math.abs(v))} ${short(v) ? 'short' : 'left over'}`;
     const low = pts.filter((p) => short(p.left)).length;
     const line = (k, v, cls = '') => `<div><span>${k}</span><b class="${cls}">${v}</b></div>`;
-    return `<div class="section-label" data-list="plan"><span>Budget by month</span><span>${y}</span></div><div class="card ins-card">
+    return `<div class="section-label" data-list="plan"><span>Budget by month</span><span>${y}</span></div><div class="card ins-card plan-months">
       <div class="ins-key"><span><i class="k-ok"></i>Left over</span><span><i class="k-over"></i>Short</span></div>
-      ${signedHtml(pts, 'left', cur.month, `Left over or short each month of ${y}`, word)}
+      ${signedHtml(pts, 'left', [first, last], `Left over or short each month of ${y}`, word)}
       <div class="ins-key plan-run"><span><i class="k-line k-typ"></i>Running total</span></div>
-      ${signedHtml(pts, 'run', cur.month, `Running total through ${y}`, signed, true)}
-      <div class="ins-pick"><b>${monthOnly(cur.month)}</b><span class="${short(cur.left) ? 'neg' : ''}">${word(cur.left)}</span></div>
+      ${signedHtml(pts, 'run', [first, last], `Running total through ${y}`, signed, true)}
+      <div class="ins-span plan-span">${segHtml('plan', [['month', 'Month'], ...(ongoing ? [['ytd', 'YTD']] : []), ['year', y]], mode)}</div>
+      ${mode === 'month' ? `<select id="plan-month" class="ins-select" aria-label="Month">${pts.map((p) => `<option value="${p.month}"${p.month === last ? ' selected' : ''}>${monthLabel(p.month)}</option>`).join('')}</select>` : ''}
+      <div class="ins-pick"><b>${first === last ? monthOnly(last) : `${monthShort(first)}–${monthShort(last)} ${y}`}</b><span class="${short(cur.left) ? 'neg' : ''}">${word(cur.left)}</span></div>
       <div class="ins-lines">${line('Income', fmt0(cur.income))}${line('Spending', fmt0(cur.spending))}${cur.saved ? line('To savings', fmt0(cur.saved)) : ''}${line('Running total', signed(cur.run), short(cur.run) ? 'neg' : '')}</div>
       <div class="muted small">${low ? `Short in ${low} of 12 months` : 'No month is short'}. The year ends ${fmt0(Math.abs(end))} ${short(end) ? 'short' : 'ahead'}. Budgeted amounts, starting from $0 on January 1.</div>
       ${open ? `<table class="plan-table"><thead><tr><th scope="col">Month</th><th scope="col">Left over or short</th><th scope="col">Running total</th></tr></thead><tbody>${pts.map((p) => `<tr><th scope="row">${monthOnly(p.month)}</th><td class="${short(p.left) ? 'neg' : ''}">${signed(p.left)}</td><td class="${short(p.run) ? 'neg' : ''}">${signed(p.run)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
@@ -2549,23 +2555,23 @@
   }
 
   // Monthly amounts that can fall below zero, as bars from the zero line or as one line.
+  // sel = [first, last] month to highlight.
   function signedHtml(points, key, sel, label, say, asLine) {
     const vals = points.map((p) => p[key]), lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
     const gap = niceTop(Math.max(hi - lo, 100) / 3.5), from = Math.floor(lo / gap) * gap, to = Math.max(from + gap, Math.ceil(hi / gap) * gap);
     const base = CH.h - CH.b, y = (v) => base - ((v - from) / (to - from)) * (base - CH.t), step = (CH.w - CH.l - CH.r) / points.length, w = Math.min(24, step - 7);
     const ticks = []; for (let v = from; v <= to + gap / 2; v += gap) ticks.push(Math.round(v));
-    const mid = (i) => CH.l + step * (i + 0.5);
+    const mid = (i) => CH.l + step * (i + 0.5), [fi, si] = sel.map((m) => points.findIndex((p) => p.month === m));
+    const shade = `<rect class="ch-sel" x="${(CH.l + step * fi).toFixed(1)}" y="${CH.t - 6}" width="${(step * (si - fi + 1)).toFixed(1)}" height="${CH.h - CH.t + 6}" rx="6"/>`;   // drawn first, so the grid and zero lines show over it
     let marks = '', hits = '';
     points.forEach((p, i) => {
       const v = p[key], top = y(Math.max(0, v)), name = `${monthLabel(p.month)}: ${say(v)}`;
-      if (p.month === sel) marks += `<rect class="ch-sel" x="${(CH.l + step * i).toFixed(1)}" y="${CH.t - 6}" width="${step.toFixed(1)}" height="${CH.h - CH.t + 6}" rx="6"/>`;
       if (!asLine) marks += `<rect class="${v < 0 ? 'ch-over' : 'ch-ok'}" x="${(mid(i) - w / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.abs(y(v) - y(0)).toFixed(1)}" rx="2"/>`;
-      hits += `<text class="ch-t${p.month === sel ? ' on' : ''}" x="${mid(i).toFixed(1)}" y="${CH.h - 5}" text-anchor="middle">${monthShort(p.month)[0]}</text>
+      hits += `<text class="ch-t${i >= fi && i <= si ? ' on' : ''}" x="${mid(i).toFixed(1)}" y="${CH.h - 5}" text-anchor="middle">${monthShort(p.month)[0]}</text>
         <rect class="ch-hit" data-pick="${p.month}" x="${(CH.l + step * i).toFixed(1)}" y="0" width="${step.toFixed(1)}" height="${CH.h}" role="button" aria-label="${esc(name)}"><title>${esc(name)}</title></rect>`;
     });
-    const si = points.findIndex((p) => p.month === sel);
     if (asLine) marks += `<polyline class="ch-line s2" points="${vals.map((v, i) => `${mid(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"/><circle class="ch-end s2" cx="${mid(si).toFixed(1)}" cy="${y(vals[si]).toFixed(1)}" r="4"/>`;
-    return `<svg class="chart" viewBox="0 0 ${CH.w} ${CH.h}" role="group" aria-label="${esc(label)}">${gridHtml(y, ticks)}<line class="ch-zero" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>${marks}${hits}</svg>`;
+    return `<svg class="chart" viewBox="0 0 ${CH.w} ${CH.h}" role="group" aria-label="${esc(label)}">${shade}${gridHtml(y, ticks)}<line class="ch-zero" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>${marks}${hits}</svg>`;
   }
 
   // Savings and investments at the year end if every month left lands on budget.
@@ -2811,6 +2817,7 @@
       if ((b = hit('[data-when]'))) { setWhen(b.dataset.when); return; }
       if ((b = hit('[data-period]'))) { state.insPeriod = b.dataset.period; state.insOpen = {}; redraw(); return; }
       if ((b = hit('[data-worth]'))) { state.insWorth = b.dataset.worth; state.insPick = ''; redraw(); return; }
+      if ((b = hit('[data-plan]'))) { state.insPlan = b.dataset.plan; redraw(); return; }
       if ((b = hit('[data-wview]'))) { state.insWorthView = b.dataset.wview; redraw(); return; }
       if ((b = hit('[data-pocket]'))) { state.insPocket[b.dataset.pocket] = !state.insPocket[b.dataset.pocket]; redraw(); return; }
       if ((b = hit('[data-against]'))) { state.insAgainst = b.dataset.against; state.insOpen = {}; redraw(); return; }
@@ -2819,6 +2826,7 @@
       if ((b = hit('[data-iyear]'))) { if (b.dataset.iyear) { state.insYear = b.dataset.iyear; state.insPick = ''; redraw(); } return; }
       if ((b = hit('[data-pick]'))) {
         const m = b.dataset.pick;
+        if (b.closest('.plan-months')) state.insPlan = 'month';   // a tapped month is the one to show
         if (state.insView !== 'trends') state.insPick = m;
         else { setWhen(state.insSpan === 'month' && m === insMonthOf(insModel()) ? m.slice(0, 4) : m); return; }   // a second tap shows the whole year
         redraw();
@@ -2841,6 +2849,7 @@
     };
     view.onchange = (e) => {
       if (e.target.id === 'ins-month') { state.insMonth = e.target.value; redraw(); }
+      if (e.target.id === 'plan-month') { state.insPick = e.target.value; redraw(); }
       if (e.target.id === 'ins-when') setWhen(e.target.value);
       if (e.target.id === 'ins-cat') {
         if (!e.target.value) dropPick('cat'); else if (!state.insTarget.cat) leaveInsights();
