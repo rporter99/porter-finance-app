@@ -745,7 +745,7 @@ function loadContext_() {
       desc: String(v[col.desc] || ''),
       fullDesc: col.full < 0 ? '' : String(v[col.full] || ''),
       account: String(v[col.account] || ''),
-      number: col.number < 0 ? '' : String(v[col.number] || ''),
+      number: col.number < 0 ? '' : maskNumber(v[col.number]),
       category: String(v[col.category] || ''),
       note: col.note < 0 ? '' : String(v[col.note] || ''),
       reviewed: col.reviewed >= 0 && !!String(v[col.reviewed] || '').trim(), ask: col.ask >= 0 && !!String(v[col.ask] || '').trim(),
@@ -799,7 +799,7 @@ function loadContext_() {
     const raw = Number(a[R('Last Balance')]) || 0;
     accounts.push({
       id: String(a[R('Account Id')] || ''), name,
-      number: String(a[R('Account #')] || '').trim(), institution: String(a[R('Institution')] || '').trim(), type,
+      number: maskNumber(a[R('Account #')]), institution: String(a[R('Institution')] || '').trim(), type,
       group: String(a[R('Group')] || '').trim() || defaultGroup(type, liability),
       hidden: /^(hide|true|yes|x)$/i.test(String(a[R('Hide')] || '').trim()),
       balance: liability ? -Math.abs(raw) : raw,
@@ -906,6 +906,12 @@ function quietHours(spec) {
   return found.length === 2 ? found : null;
 }
 
+/** Yodlee writes a card's number "xxxx1234" and Plaid "1234"; both become "xxxx1234". Same rule as the app. */
+function maskNumber(v) {
+  const n = String(v == null ? '' : v).trim();
+  return /^\d{4}$/.test(n) ? 'xxxx' + n : n;
+}
+
 /** The group for an account that has none on the Accounts tab. Same rule as the app. */
 function defaultGroup(type, liability) {
   if (/credit/.test(type)) return 'Credit cards';
@@ -968,7 +974,7 @@ function parseRemoved(rows) {
   return rows.slice(1).map((r) => {
     const v = get(r, c.amount), n = Number(v.replace(/[^\d.]/g, ''));
     return { id: get(r, c.id), date: day(get(r, c.date)), desc: get(r, c.desc), fullDesc: get(r, c.full), amount: /[-−(]/.test(v) ? -n : n,
-      account: get(r, c.account), number: get(r, c.number), addedDay: day(get(r, c.added)) };
+      account: get(r, c.account), number: maskNumber(get(r, c.number)), addedDay: day(get(r, c.added)) };
   }).filter((t) => t.date && isFinite(t.amount));
 }
 
