@@ -58,7 +58,7 @@ The automation adds the budget columns for the new year on December 28 as a copy
 | Monthly summary day | Day of the month last month's summary goes out (default 3, so late charges have posted) |
 | Monthly summary: overspent minimum ($) | Categories over budget by at least this much are listed; the rest are one total line |
 | Monthly summary: savings accounts / travel account | Last digits of those accounts |
-| Monthly summary: savings targets | `Name = last digits = monthly amount`, separated by semicolons. The app shows these under Savings on Budget. In the app, the monthly email and the budget alerts, a category or group with the same name (such as Travel) counts as paid from savings instead of the monthly budget |
+| Monthly summary: savings targets | `Name = last digits = monthly amount`, separated by semicolons. The app shows these under Savings on Budget. A green check appears once that much has been transferred in during the month. To rename a target, change its name here. In the app, the monthly email and the budget alerts, a category or group with the same name (such as Travel) counts as paid from savings instead of the monthly budget |
 | Investment growth rate (%) | Yearly growth for investment accounts without their own rate (7 if missing) |
 | Investment contributions | `Last digits or account name = monthly amount = yearly growth %`, separated by semicolons. Add `= work` when the money goes in through work and not from the household budget |
 | Loan payments | `Last digits or account name = monthly payment = yearly interest rate %`, separated by semicolons. Principal and interest only, no escrow |

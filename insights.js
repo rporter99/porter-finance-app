@@ -211,7 +211,7 @@ window.Insights = (() => {
     return (data.savings || []).map((g) => {
       const cats = data.categories.filter((c) => /expense/i.test(c.type) && !c.hidden && fundOf(data, c) === g
         && Object.entries(c.budgets || {}).some(([m, v]) => m.startsWith(month.slice(0, 4)) && v));
-      return { name: g.name, cats, amount: cats.length ? sum(cats.map((c) => c.budgets[month] || 0)) : g.target };
+      return { name: g.name, digits: g.digits, cats, amount: cats.length ? sum(cats.map((c) => c.budgets[month] || 0)) : g.target };
     });
   }
   // The year as budgeted: each month's income less spending less savings, and the running total from
@@ -236,13 +236,17 @@ window.Insights = (() => {
   }
   const asideCats = (data) => new Set(data.categories.filter((c) => /expense/i.test(c.type) && !c.hidden && fundOf(data, c)).map((c) => c.name));
   const endsWith = (number, digits) => String(number || '').replace(/\D/g, '').endsWith(digits);
-  // Moved into a savings account in a month: transfers in less transfers out. Trades and card
-  // payments don't count. Same rule as the monthly email.
-  function savedIn(data, digits, month) {
+  // Moved into and out of a savings account in a month. Trades and card payments don't count.
+  function movedIn(data, digits, month) {
     const types = new Map(data.categories.map((c) => [c.name, c.type]));
-    return sum(data.txns.filter((t) => t.date.startsWith(month) && endsWith(t.number, digits) && /transfer/i.test(types.get(t.category) || '')
-      && !/brokerage|credit card/i.test(t.category)).map((t) => t.amount));
+    const moves = data.txns.filter((t) => t.date.startsWith(month) && endsWith(t.number, digits) && /transfer/i.test(types.get(t.category) || '')
+      && !/brokerage|credit card/i.test(t.category)).map((t) => t.amount);
+    return { in: sum(moves.filter((v) => v > 0)), out: -sum(moves.filter((v) => v < 0)) };
   }
+  // What stayed there: transfers in less transfers out. Same rule as the monthly email.
+  const savedIn = (data, digits, month) => { const m = movedIn(data, digits, month); return m.in - m.out; };
+  // The month's amount has been transferred. Money moved out again later (to pay for a trip, say) doesn't undo it.
+  const transferred = (data, digits, month, amount) => amount >= 0.5 && movedIn(data, digits, month).in >= amount - 0.5;
 
   // Categories whose unused budget rolls into the next month ("Carry-over categories" in the sheet's
   // settings, separated by semicolons). What was left, or overspent, since January is added to the
@@ -861,5 +865,5 @@ window.Insights = (() => {
     return { year: y, ok: true, start, end: points[points.length - 1].v, budget, work, growth, points };
   }
 
-  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savingsPlan, yearPlan, planThrough, savedIn, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
+  return { START, parseCarry, carries, carriedIn, tripLoaded, tripRecord, parseTripRecord, billList, review, trip, parseTargets, parsePlans, fundOf, savingsPlan, yearPlan, planThrough, movedIn, savedIn, transferred, accountList, investments, debts, addUp, yearEnd, addMonths, daysInMonth, merchantKey, vendorKey, vendorName, vendorIndex, yearsOf, model, bills, forecast, compare, trend, vendorList, usual, usualFor, year, netWorth, spentIn, budgetOf };
 })();

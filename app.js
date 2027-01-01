@@ -1653,6 +1653,9 @@
     $('view-budget').innerHTML = html;
   }
 
+  // Green check beside a savings amount once it has been transferred.
+  const DONE_CHECK = '<svg class="done-check" viewBox="0 0 24 24" role="img" aria-label="Transferred"><circle cx="12" cy="12" r="11"/><path d="M7 12.5l3.3 3.3L17 9"/></svg>';
+
   // Right under the photo: the month's budgeted income next to its budgeted spending (the same
   // total as the photo), each with what has happened so far. Then what should go to savings, and what
   // that leaves (from plain budgets: money carried over was earned in an earlier month).
@@ -1667,7 +1670,7 @@
     const so = month === thisMonth() ? ' so far' : '';
     const part = (label, plan, now, word) => `<div class="ins-stat"><span>${label}</span><b>${plan ? fmt0(plan) : 'Not set'}</b><span>${fmt0(now)} ${word}${so}</span></div>`;
     return `<div class="card ins-card plan-card"><div class="ins-stats">${part('Expected income', expected, got, 'in')}${part('Expected spending', budget, spent, 'spent')}</div>
-      ${savings.length ? `<div class="ins-lines">${savings.map((g) => line(`To ${esc(g.name)}`, fmt0(g.amount))).join('')}${expected ? line(left < 0 ? 'Short' : 'Left over', fmt0(Math.abs(left)), left < 0 ? 'neg' : '') : ''}</div>` : ''}</div>`;
+      ${savings.length ? `<div class="ins-lines">${savings.map((g) => line(`To ${esc(g.name)}`, (window.Insights.transferred(state.data, g.digits, month, g.amount) ? DONE_CHECK : '') + fmt0(g.amount))).join('')}${expected ? line(left < 0 ? 'Short' : 'Left over', fmt0(Math.abs(left)), left < 0 ? 'neg' : '') : ''}</div>` : ''}</div>`;
   }
 
   const expenseCategories = () => state.data.categories.filter((c) => /expense/i.test(c.type) && !c.hidden);
@@ -1694,11 +1697,11 @@
     const from = `${month.slice(0, 4)}-01`;
     const inYear = (name) => -state.data.txns.filter((t) => t.category === name && t.date.slice(0, 7) >= from && t.date.slice(0, 7) <= month).reduce((s, t) => s + t.amount, 0);
     return `<div class="section-label"><span><span class="gi">${icon('piggy')}</span>Savings</span><span>set aside, not spent</span></div><div class="card">${targets.map((g) => {
-      const put = window.Insights.savedIn(state.data, g.digits, month), met = put >= g.target - 0.5;
+      const put = window.Insights.savedIn(state.data, g.digits, month), met = put >= g.target - 0.5, moved = window.Insights.transferred(state.data, g.digits, month, g.target);
       const acct = state.data.accounts.find((a) => !a.hidden && String(a.number).replace(/\D/g, '').endsWith(g.digits));
-      const line = [put < -0.5 ? `${fmt0(-put)} taken out` : met ? 'Done' : `${fmt0(g.target - put)} to go`, acct ? `account holds ${fmt0(acct.balance)}` : ''].filter(Boolean).join(' · ');
-      return `<div class="fund"><div class="budget-top"><span>${esc(g.name)}</span><span>${fmt0(put)} <span class="of">/ ${fmt0(g.target)}</span></span></div>
-        <div class="bar"><i style="width:${g.target ? Math.min(100, Math.max(0, (put / g.target) * 100)).toFixed(1) : 0}%"></i></div><div class="pace ${met ? 'ok' : ''}">${line}</div>
+      const line = [moved && !met ? `Transferred · ${fmt0(window.Insights.movedIn(state.data, g.digits, month).out)} moved out` : put < -0.5 ? `${fmt0(-put)} taken out` : met ? 'Done' : `${fmt0(g.target - put)} to go`, acct ? `account holds ${fmt0(acct.balance)}` : ''].filter(Boolean).join(' · ');
+      return `<div class="fund"><div class="budget-top"><span>${esc(g.name)}</span><span>${moved ? DONE_CHECK : ''}${fmt0(put)} <span class="of">/ ${fmt0(g.target)}</span></span></div>
+        <div class="bar"><i style="width:${g.target ? Math.min(100, Math.max(0, (put / g.target) * 100)).toFixed(1) : 0}%"></i></div><div class="pace ${met || moved ? 'ok' : ''}">${line}</div>
         ${cats.filter((c) => fundOf(c) === g).map((c) => ({ c, year: inYear(c.name) })).filter(({ c, year }) => Math.abs(c.spent) >= 0.5 || Math.abs(year) >= 0.5).map(({ c, year }) => `<button class="fund-cat budget-item" data-cat="${esc(c.name)}">
           <span>${esc(c.name.trim())} spending</span><span>${fmt0(c.spent)} <span class="of">· ${fmt0(year)} in ${yearSpan(month)}</span> <span class="chev">›</span></span></button>`).join('')}</div>`;
     }).join('')}</div>`;
