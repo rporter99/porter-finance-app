@@ -64,6 +64,7 @@ All in the browser's local storage for the home-screen app (lost if the icon is 
 | `pf_lock_cred` | Face ID passkey for the local lock |
 | `pf_cutoff_row` | Where the loaded history ends on Transactions (a row number) |
 | `pf_dismissed_alerts` | Alerts swiped away on the To do tab |
+| `pf_banks_opened` | Which banks were opened in Tiller today from "Banks to refresh" (names and the date; starts over each day) |
 | `pf_budget_sort` | How the Budget list is sorted |
 | `pf_last_active` | When the app was last open, for the Face ID lock |
 | `pf_authuser`, `pf_last_silent` | Which signed-in Google account to use, and how the last automatic sign-in went |

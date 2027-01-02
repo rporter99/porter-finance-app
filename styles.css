@@ -638,6 +638,11 @@ button.acct-row { font: inherit; color: inherit; }
 .todo-row .name { flex: 1; }
 .btn-mini.solid { background: var(--accent); color: var(--on-accent); }
 .btn-mini.danger { background: var(--bad); color: #fff; }
+.bank-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.bank-main .name > * { display: block; }
+.bank-main b { font-weight: 600; }
+.bank-row a { flex-shrink: 0; text-decoration: none; }
+.bank-row.done b { color: var(--muted); }
 .todo-clear { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
 .todo-clear b { font-weight: 600; }
 .hero-banks { margin-top: 2px; }
