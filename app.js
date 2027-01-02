@@ -3194,7 +3194,8 @@
   // Accounts tab. Only accounts that show on Tiller's Balances tab (not hidden) count.
 
   const TILLER_CONSOLE = 'https://my.tiller.com';
-  const CONN_OK_DAYS = 2;    // updated within 2 days: OK
+  const TILLER_ACCOUNTS = TILLER_CONSOLE + '/accounts';   // where each bank's Refresh and Fix buttons are
+  const CONN_OK_DAYS = 1;    // updated today or yesterday: OK
   const CONN_FIX_DAYS = 7;   // 7+ days: needs a fix; in between: check
 
   function daysSince(key) {
@@ -3214,6 +3215,9 @@
     const name = a.name.trim().toLowerCase();
     return (state.data.ignore || []).some((x) => (/^\d{3,}$/.test(x) ? digits.endsWith(x) : name === x));
   }
+
+  // Mortgages and loans are only checked about once a week, so a few days without an update is normal.
+  const isSlow = (a) => /mortgage|loan/i.test(a.type);
 
   // The Connections checks scan every transaction, so each result is kept until the data
   // changes: a new load (new state.data) or any save (writeSeq moves on every write).
@@ -3237,8 +3241,9 @@
     return [...banks].map(([name, accts]) => {
       // The stalest account decides: a broken login stops all of its accounts.
       const days = Math.max(...accts.map((a) => (a.days === null ? 9999 : a.days)));
-      const status = days <= CONN_OK_DAYS ? 'ok' : days < CONN_FIX_DAYS ? 'check' : 'fix';
-      return { name, accts, days, status };
+      const behind = accts.filter((a) => a.days === null || a.days >= CONN_FIX_DAYS || (a.days > CONN_OK_DAYS && !isSlow(a)));
+      const status = !behind.length ? 'ok' : days < CONN_FIX_DAYS ? 'check' : 'fix';
+      return { name, accts, days, status, behind };
     }).sort((a, b) => b.days - a.days || a.name.localeCompare(b.name));
   }
 
@@ -3292,15 +3297,38 @@
     return { fixable };
   }
 
-  // To do: one row per thing that needs a decision, each with its own button.
-  function todoHtml(fix, dups) {
-    const rows = [];
-    for (const g of fix) {
-      rows.push(`<div class="row todo-row"><span class="ic ic-st-fix">${icon('plug')}</span><div class="name">
-        <div class="wrap"><b>${esc(g.name)} stopped updating</b></div>
-        <div class="muted small">${agoDays(g.days)} · reconnect it in Tiller</div></div>
-        <button class="btn-mini solid conn-bank" data-bank="${esc(g.name)}">Fix</button></div>`);
+  // Banks opened in Tiller today from the list below. New data takes hours to reach the sheet, so this
+  // is how you can tell which ones you have been through. Kept on this phone, and only for the day.
+  const OPENED_KEY = 'pf_banks_opened';
+  function banksOpened() {
+    try {
+      const v = JSON.parse(store.get(OPENED_KEY) || 'null');
+      return new Set(v && v.day === localKey(new Date()) ? v.banks : []);
+    } catch (_) { return new Set(); }
+  }
+  const markBankOpened = (name) => store.set(OPENED_KEY, JSON.stringify({ day: localKey(new Date()), banks: [...banksOpened().add(name)] }));
+
+  // Every bank that is behind, longest first, each with a button straight to Tiller's Accounts page.
+  function refreshHtml(banks) {
+    if (!banks.length) return '';
+    const opened = banksOpened();
+    const list = banks.filter((g) => !opened.has(g.name)).concat(banks.filter((g) => opened.has(g.name)));
+    const left = banks.filter((g) => !opened.has(g.name)).length;
+    let h = secLabel('plug', 'Banks to refresh', `<span>${left ? `${left} left` : 'All opened today'}</span>`) + '<div class="card">';
+    for (const g of list) {
+      const done = opened.has(g.name), n = g.behind.length;
+      const which = n === g.accts.length ? '' : n === 1 ? ` · only ${esc(g.behind[0].name)}` : ` · ${n} of ${g.accts.length} accounts`;
+      h += `<div class="row bank-row${done ? ' done' : ''}"><button class="bank-main conn-bank" data-bank="${esc(g.name)}">
+        <span class="ic ic-st-${done ? 'ok' : g.status}">${icon(done ? 'check' : 'plug')}</span><span class="name"><b>${esc(g.name)}</b>
+        <span class="muted small wrap">${done ? 'Opened today · waiting for new data' : `Updated ${agoDays(Math.max(...g.behind.map((a) => a.days ?? 9999)))}${which}`.replace('Updated never updated', 'Never updated')}</span></span></button>
+        <a class="btn-mini ${done ? 'ghost' : 'solid'}" data-open-bank="${esc(g.name)}" href="${TILLER_ACCOUNTS}" target="_blank" rel="noopener noreferrer" aria-label="Open Tiller to refresh ${esc(g.name)}">Open</a></div>`;
     }
+    return h + `</div><div class="footnote">In Tiller, tap Refresh or Fix next to each bank and enter its code if it asks. Do these first, then tap Refresh Accounts at the top for all the others. New data reaches this app within about 6 hours.</div>`;
+  }
+
+  // To do: one row per thing that needs a decision, each with its own button. Banks have their own list above it.
+  function todoHtml(banks, dups) {
+    const rows = [];
     const n = dups.safe.reduce((s, g) => s + g.remove.length, 0);
     if (n) {
       const list = dups.safe.slice(0, 3).map((g) => `${esc(g.keep.desc)} ${fmt(g.keep.amount)}`).join(' · ') + (dups.safe.length > 3 ? ' …' : '');
@@ -3332,6 +3360,7 @@
         <div class="muted small wrap">An extra space or capital letter, so Tiller leaves ${cats.length === 1 ? 'it' : 'them'} out of budgets</div></div>
         <button class="btn-mini" id="cat-fix"${state.fixing ? ' disabled' : ''}>${state.fixing ? 'Fixing…' : 'Fix'}</button></div>`);
     }
+    if (!rows.length && banks.length) return '';
     if (!rows.length) return `<div class="card todo-clear"><span class="ic ic-st-ok">${icon('check')}</span><div><b>Nothing needs you right now</b>
       <div class="muted small">New duplicates, rule suggestions and bank problems show up here.</div></div></div>`;
     return `<div class="card todo-card">${rows.join('')}</div>` +
@@ -3398,13 +3427,15 @@
     const banks = [];
     if (fix.length) banks.push(`<span class="sdot fix"></span>${fix.length} bank${fix.length === 1 ? ' needs' : 's need'} a fix`);
     if (stuck) banks.push(`<span class="sdot fix"></span>${stuck} account${stuck === 1 ? '' : 's'} not sending transactions`);
-    if (check.length) banks.push(`<span class="sdot check"></span>${check.length} to check`);
+    if (check.length) banks.push(`<span class="sdot check"></span>${check.length} to refresh`);
     let html = `<div class="hero photo photo-connections"><div class="label">To do</div>
       <div class="small hero-banks">${banks.length ? banks.join(' &nbsp;') : '<span class="sdot ok"></span>All banks updating'}</div></div>
       <div class="card conn-card">${lastFilledHtml()}
       <a class="btn-soft btn-block btn-link conn-console" href="${TILLER_CONSOLE}" target="_blank" rel="noopener noreferrer">Open Tiller Console</a></div>`;
 
-    html += todoHtml(fix, dups);
+    const behind = fix.concat(check);
+    html += refreshHtml(behind);
+    html += todoHtml(behind, dups);
     html += alertsHtml();
 
     const STATUS_WORD = { ok: 'Updating normally', check: 'Check soon', fix: 'Needs a fix' };
@@ -3418,7 +3449,6 @@
       }
       return h + '</div>';
     };
-    html += section('Check', check);
     if (ok.length) {
       html += secLabel('plug', 'Healthy') + `<div class="card"><button class="row" id="toggle-healthy"><span class="ic ic-st-ok">${icon('plug')}</span><div class="name">
         <div>${ok.length} bank${ok.length === 1 ? '' : 's'} updating normally</div>
@@ -3437,7 +3467,7 @@
       html += `</div>`;
     }
     html += lockHtml();
-    html += `<div class="footnote legend"><span><i class="sdot ok"></i>Updated within ${CONN_OK_DAYS} days</span><span><i class="sdot check"></i>${CONN_OK_DAYS + 1}–${CONN_FIX_DAYS - 1} days</span><span><i class="sdot fix"></i>${CONN_FIX_DAYS}+ days</span></div>`;
+    html += `<div class="footnote legend"><span><i class="sdot ok"></i>Updated today or yesterday</span><span><i class="sdot check"></i>${CONN_OK_DAYS + 1}–${CONN_FIX_DAYS - 1} days</span><span><i class="sdot fix"></i>${CONN_FIX_DAYS}+ days</span></div>`;
     $('view-connections').innerHTML = html;
     bindAlertSwipes();
   }
@@ -3641,13 +3671,13 @@
       html += `<div class="footnote">This connection is updating normally.</div>`;
     } else {
       html += `<div class="section-label">How to fix</div><div class="card steps">
-        <div class="step"><span class="num">1</span><span>Tap <b>Open Tiller Console</b> below.</span></div>
-        <div class="step"><span class="num">2</span><span>Go to <b>Accounts</b> and find ${esc(g.name)}.</span></div>
+        <div class="step"><span class="num">1</span><span>Tap <b>Open Tiller Accounts</b> below.</span></div>
+        <div class="step"><span class="num">2</span><span>Find ${esc(g.name)}.</span></div>
         <div class="step"><span class="num">3</span><span>${g.status === 'check'
-          ? 'Tap <b>Refresh</b> next to it, or <b>Refresh Accounts</b> at the top.'
+          ? 'Tap <b>Refresh</b> or <b>Fix</b> next to it, and enter the code if your bank sends one. If there is no button, tap <b>Refresh Accounts</b> at the top.'
           : 'Tap the orange <b>Fix</b> button, or the gear then <b>Edit credentials</b>, and sign in to your bank again.'}</span></div>
         <div class="step"><span class="num">4</span><span>Tiller's AutoFill brings new data into your sheet within about 6 hours. Tap ↻ at the top to see it here.</span></div></div>
-        <a class="btn-primary btn-link" href="${TILLER_CONSOLE}" target="_blank" rel="noopener noreferrer">Open Tiller Console</a>`;
+        <a class="btn-primary btn-link" data-open-bank="${esc(g.name)}" href="${TILLER_ACCOUNTS}" target="_blank" rel="noopener noreferrer">Open Tiller Accounts</a>`;
     }
     $('view-connections').innerHTML = html;
   }
@@ -4424,6 +4454,9 @@
       if (e.target.closest('#lock-off')) { disableLock(); return; }
       const rb = e.target.closest('[data-rule]');
       if (rb) { ruleAction(Number(rb.dataset.rule), rb.dataset.act); return; }
+      // Let the link open first, then tick the bank off.
+      const open = e.target.closest('[data-open-bank]');
+      if (open) { markBankOpened(open.dataset.openBank); setTimeout(() => { if (state.tab === 'connections') renderConnections(); }, 300); return; }
       const bank = e.target.closest('.conn-bank');
       if (bank) { leaveFor('To do'); state.connBank = bank.dataset.bank; renderConnections(); window.scrollTo(0, 0); return; }
       const manual = e.target.closest('[data-manual]');
