@@ -555,6 +555,12 @@
         if (found) netWorthStart = sum;
       }
 
+      // How often each account usually updates, so To do can flag a daily bank the day it stops.
+      if (bhCols) {
+        const rh = updateRhythm(bhCols[0].map((d, i) => ({ d: toDateKey(d), id: String(bhCols[1][i] ?? '') })), localKey(now));
+        for (const a of accounts) Object.assign(a, rh[a.id] || {});
+      }
+
       // Each account's balance about 90 days ago, to judge whether savings goals are on pace.
       const balAgo = {};
       if (bhCols) {
@@ -3225,6 +3231,45 @@
   }
   const duplicates = () => cached('dups', () => findDuplicates(state.data.txns));
 
+  // How often each account usually updates, from its Balance History dates over the last
+  // 90 days: { [accountId]: { gap, outages } }. gap = the usual days between updates (1 for a
+  // bank that updates daily, 7 for a weekly one); outages = times in the last 60 days it went
+  // 2+ days past that and came back. Needs 6+ update days to judge; Automation.gs has the same.
+  function updateRhythm(rows, today) {
+    const dayNo = (k) => Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10)) / 86400000;
+    const t = dayNo(today);
+    const byId = new Map();
+    for (const r of rows) {
+      if (!r.d || !r.id) continue;
+      const n = dayNo(r.d);
+      if (!(n <= t && n > t - 90)) continue;
+      if (!byId.has(r.id)) byId.set(r.id, new Set());
+      byId.get(r.id).add(n);
+    }
+    const out = {};
+    for (const [id, set] of byId) {
+      const ds = [...set].sort((a, b) => a - b);
+      if (ds.length < 6) continue;
+      const gaps = ds.slice(1).map((d, i) => d - ds[i]);
+      const mid = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
+      const gap = Math.min(14, Math.max(1, mid));
+      const outages = gaps.filter((g, i) => g >= gap + 2 && ds[i + 1] > t - 60).length;
+      out[id] = { gap, outages };
+    }
+    return out;
+  }
+
+  // An account is judged against its own rhythm: a daily bank is a day late at 2 days and
+  // stopped at 3; a weekly one at 8 and 9. Without enough history, the old 3 / 7 day rule.
+  function accountStatus(a) {
+    if (a.days === null) return 'fix';
+    if (!a.gap) return a.days <= CONN_OK_DAYS ? 'ok' : a.days < CONN_FIX_DAYS ? 'check' : 'fix';
+    if (a.days <= a.gap) return 'ok';
+    return a.days >= a.gap + 2 ? 'fix' : 'check';
+  }
+  const RANK = { ok: 0, check: 1, fix: 2 };
+  const rhythmWord = (gap) => (!gap ? '' : gap === 1 ? 'usually daily' : gap === 7 ? 'usually weekly' : `usually every ${gap} days`);
+
   function connectionGroups() { return cached('groups', connectionGroupsNow); }
   function connectionGroupsNow() {
     const banks = new Map();
@@ -3232,14 +3277,18 @@
       if (a.hidden || isManual(a) || isIgnored(a)) continue;
       const key = a.institution || a.name;
       if (!banks.has(key)) banks.set(key, []);
-      banks.get(key).push({ ...a, days: daysSince(a.updated) });
+      const acct = { ...a, days: daysSince(a.updated) };
+      acct.status = accountStatus(acct);
+      banks.get(key).push(acct);
     }
     return [...banks].map(([name, accts]) => {
-      // The stalest account decides: a broken login stops all of its accounts.
+      // The worst account decides: a broken login stops all of its accounts.
       const days = Math.max(...accts.map((a) => (a.days === null ? 9999 : a.days)));
-      const status = days <= CONN_OK_DAYS ? 'ok' : days < CONN_FIX_DAYS ? 'check' : 'fix';
-      return { name, accts, days, status };
-    }).sort((a, b) => b.days - a.days || a.name.localeCompare(b.name));
+      const status = accts.reduce((s, a) => (RANK[a.status] > RANK[s] ? a.status : s), 'ok');
+      const gap = Math.min(...accts.map((a) => a.gap || 99));
+      const outages = Math.max(0, ...accts.map((a) => a.outages || 0));
+      return { name, accts, days, status, gap: gap < 99 ? gap : null, outages };
+    }).sort((a, b) => RANK[b.status] - RANK[a.status] || b.days - a.days || a.name.localeCompare(b.name));
   }
 
   const agoDays = (d) => (d === null || d >= 9999 ? 'never updated' : d === 0 ? 'today' : d === 1 ? '1 day ago' : `${d} days ago`);
@@ -3293,14 +3342,8 @@
   }
 
   // To do: one row per thing that needs a decision, each with its own button.
-  function todoHtml(fix, dups) {
+  function todoHtml(dups) {
     const rows = [];
-    for (const g of fix) {
-      rows.push(`<div class="row todo-row"><span class="ic ic-st-fix">${icon('plug')}</span><div class="name">
-        <div class="wrap"><b>${esc(g.name)} stopped updating</b></div>
-        <div class="muted small">${agoDays(g.days)} · reconnect it in Tiller</div></div>
-        <button class="btn-mini solid conn-bank" data-bank="${esc(g.name)}">Fix</button></div>`);
-    }
     const n = dups.safe.reduce((s, g) => s + g.remove.length, 0);
     if (n) {
       const list = dups.safe.slice(0, 3).map((g) => `${esc(g.keep.desc)} ${fmt(g.keep.amount)}`).join(' · ') + (dups.safe.length > 3 ? ' …' : '');
@@ -3366,9 +3409,85 @@
 
   // Everything on the To do screen that needs a decision: banks that need a fix, cards that stopped
   // sending transactions, duplicates, suggested AutoCat rules and category names to fix. The tab shows how many.
+  // ---------- Fix accounts ----------
+  // One card with every bank that needs you today and one button into Tiller. Tapping it
+  // starts a "fix trip": when you come back to the app it reloads at once (not only after
+  // STALE_MS) and shows which banks are updating again. Kept in sessionStorage for 3 hours.
+  const TRIP_KEY = 'pf_fix_trip';
+  const TRIP_MS = 3 * 3600000;
+  function fixTrip() {
+    try {
+      const t = JSON.parse(sessionStorage.getItem(TRIP_KEY) || 'null');
+      return t && Date.now() - t.at < TRIP_MS ? t : null;
+    } catch (_) { return null; }
+  }
+  function startFixTrip(names) {
+    if (!names.length) return;
+    try { sessionStorage.setItem(TRIP_KEY, JSON.stringify({ at: Date.now(), banks: names, checked: 0 })); } catch (_) { /* private mode */ }
+  }
+  const endFixTrip = () => { try { sessionStorage.removeItem(TRIP_KEY); } catch (_) { /* ignore */ } };
+  // The banks from the trip that are updating again, and those still waiting.
+  function tripProgress(groups) {
+    const t = fixTrip();
+    if (!t) return null;
+    const now = new Map(groups.map((g) => [g.name, g.status]));
+    const fixed = t.banks.filter((n) => (now.get(n) || 'ok') === 'ok');
+    return { fixed, waiting: t.banks.filter((n) => !fixed.includes(n)) };
+  }
+  // Called when the app comes back to the screen: true if a fix trip wants a reload now.
+  function tripWantsReload() {
+    const t = fixTrip();
+    if (!t || Date.now() - (t.checked || 0) < 20000) return false;
+    t.checked = Date.now();
+    try { sessionStorage.setItem(TRIP_KEY, JSON.stringify(t)); } catch (_) { /* ignore */ }
+    return true;
+  }
+  function reportTrip() {
+    const p = state.data && tripProgress(connectionGroups());
+    if (!p) return;
+    if (!p.waiting.length) {
+      endFixTrip();
+      toast(`${p.fixed.join(', ')} ${p.fixed.length === 1 ? 'is' : 'are'} updating again ✓`, 4000);
+    } else {
+      toast(`Still waiting on ${p.waiting.join(', ')}. New data can take a while to reach your sheet.`, 4000);
+    }
+  }
+
+  function fixCardHtml(groups) {
+    const need = groups.filter((g) => g.status !== 'ok');
+    const trip = tripProgress(groups);
+    if (!need.length && !(trip && trip.fixed.length)) return '';
+    let h = secLabel('plug', need.length ? 'Fix accounts' : 'Fixed today') + '<div class="card fix-card">';
+    for (const g of need) {
+      const stopped = g.status === 'fix';
+      const late = g.accts.filter((a) => a.status !== 'ok');
+      const which = late.length === g.accts.length ? `${g.accts.length} account${g.accts.length === 1 ? '' : 's'}`
+        : late.map((a) => esc(a.name.trim())).join(', ');
+      const often = g.outages >= 3 ? `<div class="small warn-text wrap">Broke ${g.outages} times in the last 60 days</div>` : '';
+      h += `<button class="row conn-bank fix-row" data-bank="${esc(g.name)}"><span class="ic ic-st-${g.status}">${icon('plug')}</span><div class="name">
+        <div><b>${esc(g.name)}</b></div>
+        <div class="muted small wrap">${stopped ? 'Stopped updating' : 'A day late'} · ${which} · last update ${agoDays(g.days)}${g.gap ? ` (${rhythmWord(g.gap)})` : ''}</div>${often}</div>
+        <span class="tag ${g.status}">${stopped ? 'Fix' : 'Refresh'}</span></button>`;
+    }
+    if (trip) for (const n of trip.fixed) {
+      h += `<div class="row fix-done"><span class="ic ic-st-ok">${icon('check')}</span><div class="name"><div>${esc(n)}</div>
+        <div class="muted small">Updating again</div></div></div>`;
+    }
+    if (need.length) {
+      const names = need.map((g) => g.name);
+      const tip = need.some((g) => g.status === 'fix')
+        ? 'In Tiller, tap <b>Fix</b> next to each bank and sign in again. <b>Refresh</b> is enough for the ones a day late.'
+        : 'In Tiller, tap <b>Refresh Accounts</b> at the top.';
+      h += `<div class="fix-foot"><a class="btn-primary btn-block btn-link" id="fix-open" data-banks="${esc(JSON.stringify(names))}" href="${TILLER_CONSOLE}" target="_blank" rel="noopener noreferrer">Open Tiller to fix ${need.length === 1 ? esc(need[0].name) : need.length + ' banks'}</a>
+        <div class="muted small wrap">${tip} When you come back here the app checks again.</div>
+        ${trip && trip.waiting.length ? `<div class="muted small wrap">Waiting on ${esc(trip.waiting.join(', '))}. Pull down to check again.</div>` : ''}</div>`;
+    }
+    return h + '</div>';
+  }
+
   function todoCount() {
     const dups = duplicates();
-    return connectionGroups().filter((g) => g.status === 'fix').length + recentAlerts().filter(isStuckAlert).length +
+    return connectionGroups().filter((g) => g.status !== 'ok').length + recentAlerts().filter(isStuckAlert).length +
       (dups.safe.length ? 1 : 0) + dups.review.length + (state.data.rules || []).length +
       (categoryIssues().fixable.length ? 1 : 0);
   }
@@ -3398,13 +3517,14 @@
     const banks = [];
     if (fix.length) banks.push(`<span class="sdot fix"></span>${fix.length} bank${fix.length === 1 ? ' needs' : 's need'} a fix`);
     if (stuck) banks.push(`<span class="sdot fix"></span>${stuck} account${stuck === 1 ? '' : 's'} not sending transactions`);
-    if (check.length) banks.push(`<span class="sdot check"></span>${check.length} to check`);
+    if (check.length) banks.push(`<span class="sdot check"></span>${check.length} running late`);
     let html = `<div class="hero photo photo-connections"><div class="label">To do</div>
       <div class="small hero-banks">${banks.length ? banks.join(' &nbsp;') : '<span class="sdot ok"></span>All banks updating'}</div></div>
+      ${fixCardHtml(groups)}
       <div class="card conn-card">${lastFilledHtml()}
       <a class="btn-soft btn-block btn-link conn-console" href="${TILLER_CONSOLE}" target="_blank" rel="noopener noreferrer">Open Tiller Console</a></div>`;
 
-    html += todoHtml(fix, dups);
+    html += todoHtml(dups);
     html += alertsHtml();
 
     const STATUS_WORD = { ok: 'Updating normally', check: 'Check soon', fix: 'Needs a fix' };
@@ -3413,12 +3533,11 @@
       let h = (title ? secLabel('plug', title) : '') + `<div class="card">`;
       for (const g of list) {
         h += `<button class="row conn-bank" data-bank="${esc(g.name)}"><span class="ic ic-st-${g.status}">${icon('plug')}</span><div class="name"><div>${esc(g.name)}</div>
-          <div class="muted small">${STATUS_WORD[g.status]} · ${g.accts.length} account${g.accts.length === 1 ? '' : 's'} · ${agoDays(g.days)}</div></div>
+          <div class="muted small">${STATUS_WORD[g.status]}${g.gap ? ` (${rhythmWord(g.gap)})` : ''} · ${g.accts.length} account${g.accts.length === 1 ? '' : 's'} · ${agoDays(g.days)}</div></div>
           <span class="chev">›</span></button>`;
       }
       return h + '</div>';
     };
-    html += section('Check', check);
     if (ok.length) {
       html += secLabel('plug', 'Healthy') + `<div class="card"><button class="row" id="toggle-healthy"><span class="ic ic-st-ok">${icon('plug')}</span><div class="name">
         <div>${ok.length} bank${ok.length === 1 ? '' : 's'} updating normally</div>
@@ -3437,7 +3556,8 @@
       html += `</div>`;
     }
     html += lockHtml();
-    html += `<div class="footnote legend"><span><i class="sdot ok"></i>Updated within ${CONN_OK_DAYS} days</span><span><i class="sdot check"></i>${CONN_OK_DAYS + 1}–${CONN_FIX_DAYS - 1} days</span><span><i class="sdot fix"></i>${CONN_FIX_DAYS}+ days</span></div>`;
+    html += `<div class="footnote legend"><span><i class="sdot ok"></i>On its usual schedule</span><span><i class="sdot check"></i>A day late</span><span><i class="sdot fix"></i>Stopped updating</span></div>
+      <div class="footnote">Each bank is judged by how often it usually updates, learned from Balance History.</div>`;
     $('view-connections').innerHTML = html;
     bindAlertSwipes();
   }
@@ -3630,13 +3750,18 @@
     const g = connectionGroups().find((x) => x.name === name);
     if (!g) { state.connBank = null; state.back.connections = []; renderConnections(); return; }
     let html = `<div class="hero photo photo-connections conn-summary"><div class="big-sm">${esc(g.name)}</div>
-      <div class="small">${STATUS_TAG[g.status]} <span class="muted">last update ${agoDays(g.days)}</span></div></div>
+      <div class="small">${STATUS_TAG[g.status]} <span class="muted">last update ${agoDays(g.days)}${g.gap ? ` · ${rhythmWord(g.gap)}` : ''}</span></div></div>
       <div class="section-label">Accounts</div><div class="card">`;
     for (const a of g.accts.sort((x, y) => (y.days ?? 9999) - (x.days ?? 9999))) {
-      html += `<div class="row"><div class="name"><div>${esc(a.name)}</div><div class="muted small">${esc(a.number)}</div></div>
+      html += `<div class="row"><span class="sdot ${a.status}"></span><div class="name"><div>${esc(a.name)}</div><div class="muted small">${esc(a.number)}</div></div>
         <div class="muted small">${agoDays(a.days)}</div></div>`;
     }
     html += '</div>';
+    if (g.outages >= 3) {
+      html += `<div class="section-label">Breaks often</div><div class="card"><div class="row"><div class="name">
+        <div class="wrap">${esc(g.name)} stopped updating ${g.outages} times in the last 60 days.</div>
+        <div class="muted small wrap">If it keeps asking you to sign in, try linking it again through the other data service in Tiller (Plaid or Yodlee, whichever it isn't on now). Move one bank at a time, then hide the old accounts on the Accounts tab.</div></div></div></div>`;
+    }
     if (g.status === 'ok') {
       html += `<div class="footnote">This connection is updating normally.</div>`;
     } else {
@@ -3646,8 +3771,8 @@
         <div class="step"><span class="num">3</span><span>${g.status === 'check'
           ? 'Tap <b>Refresh</b> next to it, or <b>Refresh Accounts</b> at the top.'
           : 'Tap the orange <b>Fix</b> button, or the gear then <b>Edit credentials</b>, and sign in to your bank again.'}</span></div>
-        <div class="step"><span class="num">4</span><span>Tiller's AutoFill brings new data into your sheet within about 6 hours. Tap ↻ at the top to see it here.</span></div></div>
-        <a class="btn-primary btn-link" href="${TILLER_CONSOLE}" target="_blank" rel="noopener noreferrer">Open Tiller Console</a>`;
+        <div class="step"><span class="num">4</span><span>Come back here. The app checks again right away; new data can take a while to reach your sheet, so pull down to check later too.</span></div></div>
+        <a class="btn-primary btn-link" data-banks="${esc(JSON.stringify([g.name]))}" href="${TILLER_CONSOLE}" target="_blank" rel="noopener noreferrer">Open Tiller Console</a>`;
     }
     $('view-connections').innerHTML = html;
   }
@@ -4415,6 +4540,9 @@
     };
 
     $('view-connections').onclick = (e) => {
+      // Opening Tiller from a fix list: the link opens as usual; remember which banks to re-check.
+      const go = e.target.closest('[data-banks]');
+      if (go) { try { startFixTrip(JSON.parse(go.dataset.banks)); } catch (_) { /* ignore */ } return; }
       if (e.target.closest('#dup-delete')) { deleteDuplicates(); return; }
       if (e.target.closest('#cat-fix')) { fixCategoryNames(); return; }
       if (e.target.closest('#toggle-healthy')) { state.showHealthy = !state.showHealthy; renderConnections(); return; }
@@ -4523,8 +4651,11 @@
       if (document.visibilityState !== 'visible') return;
       // Home-screen apps resume without reloading, so look for a new version here.
       navigator.serviceWorker?.getRegistration?.().then((reg) => reg && reg.update()).catch(() => {});
-      if (!state.data || Date.now() - state.loadedAt < STALE_MS) return;
-      if (DEMO || getToken()) loadData({ quiet: true });
+      if (!state.data) return;
+      // Back from fixing banks in Tiller: check again right away and say which are updating.
+      const trip = tripWantsReload();
+      if (!trip && Date.now() - state.loadedAt < STALE_MS) return;
+      if (DEMO || getToken()) loadData({ quiet: true }).then((r) => { if (trip && r === 'ok') reportTrip(); });
       else if (busy()) showBanner('Your sign-in expired.', 'Sign in', () => startSignIn(false));
       else startSignIn(true);   // quiet re-sign-in; Google asks for a tap only if it must
     });
@@ -4553,11 +4684,20 @@
     if (lockEnabled() && (!DEMO || location.search.includes('lock')) &&
         Date.now() - Number(store.get(ACTIVE_KEY) || 0) > LOCK_AFTER_MS) showLock();
 
-    if (DEMO) { showApp(); loadData(); return; }
+    // The morning phone alert links to ?tab=todo, which opens the To do tab.
+    const linked = new URLSearchParams(location.search).get('tab');
+    if (linked) {
+      const q = new URLSearchParams(location.search); q.delete('tab');
+      history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+    }
+    const openLinked = () => { if (linked === 'todo') { state.tab = 'connections'; state.connBank = null; } };
+
+    if (DEMO) { openLinked(); showApp(); loadData(); return; }
 
     const result = handleRedirect();
     if (result?.error) { showSignIn(result.error); return; }
     restoreUi();
+    openLinked();
     if (getToken()) { showApp(); loadData(); return; }
 
     // Returning user: try a silent sign-in first (no tap needed if Google still
