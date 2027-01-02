@@ -833,12 +833,13 @@
     },
 
     // Changes one event's name, dates, due month and cost on the "<year> Events" tab, and nothing else.
-    // A new name goes on every cost of that event. Returns the plan as the sheet works it out afterwards.
+    // A new name goes on every cost of that event. Returns the plan as the sheet works it out afterwards;
+    // when the row isn't what it should be, the error carries the plan the sheet holds now.
     async saveEvent(was, now) {
       const tab = Object.keys(this.sheetIds).filter((t) => EVENTS_TAB.test(t)).sort().pop(), year = tab.slice(0, 4);
       const read = async () => window.Insights.parseEvents((await batchGet([`'${tab}'!A1:W120`]))[0], year, toDateKey);
       const plan = await read(), same = (i) => i && ['event', 'item', 'when', 'pay', 'cost'].every((k) => i[k] === was[k]);
-      if (!plan || !same(plan.items.find((i) => i.row === was.row))) throw new Error('That event changed on the sheet. Tap ↻ and try again.');
+      if (!plan || !same(plan.items.find((i) => i.row === was.row))) throw Object.assign(new Error('That event changed on the sheet. Tap ↻ and try again.'), { plan });
       const data = [], put = (row, key, v) => data.push({ range: `'${tab}'!${colLetter(plan.cols[key])}${row}`, values: [[v]] });
       if (now.event !== was.event) plan.items.filter((i) => i.event === was.event).forEach((i) => put(i.row, 'event', now.event));
       if (now.when !== was.when && plan.cols.when >= 0) put(was.row, 'when', now.when);
@@ -846,7 +847,7 @@
       if (now.cost !== was.cost) put(was.row, 'cost', now.cost == null ? '' : now.cost);
       if (data.length) await api('/values:batchUpdate', { method: 'POST', body: JSON.stringify({ valueInputOption: 'RAW', data }) });
       const after = await read(), got = after && after.items.find((i) => i.row === was.row);
-      if (!got || ['event', 'when', 'pay', 'cost'].some((k) => got[k] !== now[k])) throw new Error("The sheet doesn't show that change. Tap ↻ and check it.");
+      if (!got || ['event', 'when', 'pay', 'cost'].some((k) => got[k] !== now[k])) throw Object.assign(new Error("The sheet doesn't show that change. Tap ↻ and check it."), { plan: after });
       return after;
     },
 
@@ -2336,17 +2337,24 @@
   }
 
   const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  function fillEventForm(ev, d, keys = ['event', 'when', 'pay', 'cost']) {
+    if (keys.includes('event')) $('event-name').value = ev.event;
+    if (keys.includes('when')) { $('event-start').value = d.start; $('event-end').value = d.end === d.start ? '' : d.end; }
+    if (keys.includes('pay')) $('event-pay').value = ev.pay;
+    if (keys.includes('cost')) $('event-cost').value = ev.cost == null ? '' : ev.cost;
+  }
+  function lockEventForm(on) {
+    for (const el of $('event-sheet').querySelectorAll('input, #event-save')) el.disabled = on;
+    $('event-save').textContent = on ? 'Saving…' : 'Save event';
+  }
   function openEventForm(ev) {
     if (!ev) return;
-    const plan = state.data.events, d = INS.eventDates(ev.when, plan.year), others = plan.items.filter((i) => i.event === ev.event).length - 1;
+    const plan = state.data.events, d = INS.eventDates(ev.when, plan.year), others = plan.items.filter((i) => i.event === ev.event && !i.hidden).length - 1;   // never hint at a hidden cost
     state.eventEditing = { ev, d };
+    lockEventForm(false);
     $('event-sub').textContent = ev.item;
-    $('event-name').value = ev.event;
-    $('event-start').value = d.start;
-    $('event-end').value = d.end === d.start ? '' : d.end;
-    $('event-pay').value = ev.pay;
-    $('event-cost').value = ev.cost == null ? '' : ev.cost;
-    $('event-note').textContent = [ev.when && !d.start ? `Date now: ${ev.when}.` : '', others > 0 ? `A new name also goes on this event's ${others === 1 ? 'other cost' : `${others} other costs`}.` : ''].filter(Boolean).join(' ');
+    fillEventForm(ev, d);
+    $('event-note').textContent = [ev.when && !d.start ? `Date now: ${ev.when}.` : '', others > 0 ? `A new name also goes on this event's ${others === 1 ? 'other cost' : `${others} other costs`}. The amount, dates and month paid are for this cost only.` : ''].filter(Boolean).join(' ');
     $('event-error').hidden = true;
     $('event-backdrop').hidden = false;
     $('event-sheet').hidden = false;
@@ -2362,7 +2370,7 @@
     if (isDate(start) && ev.pay && ev.pay === d.month) $('event-pay').value = start.slice(0, 7);
   }
   async function submitEvent() {
-    const { ev, d } = state.eventEditing, plan = state.data.events, name = $('event-name').value.trim(), start = $('event-start').value, end = $('event-end').value, pay = $('event-pay').value.trim();
+    const editing = state.eventEditing, { ev, d } = editing, plan = state.data.events, name = $('event-name').value.trim(), start = $('event-start').value, end = $('event-end').value, pay = $('event-pay').value.trim();
     const typed = $('event-cost').value.replace(/[$,\s]/g, ''), cost = typed === '' ? null : Number(typed);
     const bad = (text) => { $('event-error').textContent = text; $('event-error').hidden = false; };
     if (!name) { bad('Enter a name.'); return; }
@@ -2373,15 +2381,42 @@
     const moved = start !== d.start || (end || start) !== d.end;
     const now = { event: name, when: moved ? INS.eventWhen(start, end, plan.year) : ev.when, pay, cost };
     if (['event', 'when', 'pay', 'cost'].every((k) => now[k] === ev[k])) { closeEventForm(); return; }
-    $('event-save').disabled = true;
-    let failed = '', after = null;
-    try { after = await source.saveEvent(ev, now); } catch (e) { failed = e instanceof AuthError ? 'Your sign-in expired, so nothing was saved.' : (e.message || "Couldn't save the event."); }
-    $('event-save').disabled = false;
-    if (failed) { bad(failed); return; }   // what was typed stays in the form
+    $('event-error').hidden = true;
+    lockEventForm(true);
+    let failed = '', after = null, fresh = null;
+    try { after = await source.saveEvent(ev, now); } catch (e) {
+      failed = e instanceof AuthError ? 'Your sign-in expired before this was confirmed. Go back, tap ↻ to sign in and check the event.' : (e.message || "Couldn't save the event.");
+      fresh = e.plan || null;
+    }
+    const open = state.eventEditing === editing;   // false once they went back while it was saving
+    if (open) lockEventForm(false);
+    if (fresh) {
+      // The sheet isn't what the form was opened with: show what it holds now, and find this cost there.
+      state.data.events = fresh;
+      if (state.tab === 'insights') renderInsights();
+      const match = fresh.items.filter((i) => !i.hidden && i.item === ev.item && (i.event === ev.event || i.event === now.event)), got = match.length === 1 ? match[0] : null;
+      if (got && ['event', 'when', 'pay', 'cost'].every((k) => got[k] === now[k])) after = fresh;   // an earlier try went through after all
+      else if (!got) {
+        if (open) closeEventForm();
+        toast('That cost moved or changed on the sheet, so check it here and try again.', 4000);
+        return;
+      } else if (open) { rebaseEventForm(got, now); return; }
+    }
+    if (!after) { if (open) bad(failed); else toast(failed, 4000); return; }   // what was typed stays in the form
     state.data.events = after;
-    closeEventForm();
+    if (open) closeEventForm();
     toast('Event saved');
     if (state.tab === 'insights') renderInsights();
+  }
+  // Keeps what was typed, updates the rest of the form from the sheet, and says what is different there.
+  function rebaseEventForm(got, now) {
+    const was = state.eventEditing.ev, keys = ['event', 'when', 'pay', 'cost'], d = INS.eventDates(got.when, state.data.events.year);
+    const say = { event: () => `the name is now ${got.event}`, when: () => `the date is now ${got.when || 'blank'}`, pay: () => (got.pay ? `it is now paid in ${monthLabel(got.pay)}` : 'the month paid is now blank'), cost: () => (got.cost == null ? 'the amount is now blank' : `the amount is now ${fmt0(got.cost)}`) };
+    const moved = keys.filter((k) => got[k] !== was[k]).map((k) => say[k]());
+    fillEventForm(got, d, keys.filter((k) => now[k] === was[k]));
+    state.eventEditing = { ev: got, d };
+    $('event-error').textContent = `${moved.length ? `The sheet has changed: ${moved.join(', ')}.` : 'This cost moved to another row on the sheet.'} Save again to use what you entered.`;
+    $('event-error').hidden = false;
   }
 
   function openTripForm(t) {

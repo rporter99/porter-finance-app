@@ -82,7 +82,7 @@ The Trips tab keeps each trip's total, categories and charges for good. The app 
 
 Insights → Trips → "<year> events", shown when the sheet has a tab named like "2027 Events". It lists the extra distributions needed and when, every event by the month it is paid, and the month-by-month table with what carries over.
 
-- **Change an event in the app:** tap it and edit the name, amount, first and last day, or month paid. A new name goes on every cost of that event. Moving the first day also moves the month paid when the two were the same month; something paid ahead stays where it is. The totals come back recalculated by the sheet.
+- **Change an event in the app:** tap it and edit the name, amount, first and last day, or month paid. A new name goes on every cost of that event. Moving the first day also moves the month paid when the two were the same month; something paid ahead stays where it is. The amount, dates and month paid belong to the one cost you tapped. The totals come back recalculated by the sheet. If the sheet was changed since the app loaded it, nothing is saved yet: the form says what is different, and Save again uses what you typed.
 - **Leave an event in or out:** set Include to Yes or No on the tab.
 - **Keep a surprise off the app:** type "Hide in app" in its Notes. It still counts in the totals.
 - **Next year:** duplicate the tab, name it "<next year> Events" and change the months. The app uses the newest year. Keep the headings in row 1 and the title "Monthly plan with carryover".
