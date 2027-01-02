@@ -39,7 +39,7 @@ Tiller ignores extra columns and tabs.
 | Manual account values | Balance History, new row at the top | Copied from the account's latest row with a fresh Balance ID and today's date/time, the way Tiller's Manual Accounts tool writes it. |
 | AutoCat rule | AutoCat tab, appended row | Only Category and Description Contains are filled. |
 | Trips | Trips tab, one row per trip | The row is checked against the trip's name before it is changed. Transactions aren't touched. The history columns (F to M) are filled in by the app after a load or a change, only if the trip on that row still matches, and never if those columns hold something else. |
-| Events plan | "<year> Events" tab: Event, Event Date, Pay By and Cost of one row (Event on every row of the same event) | The row must still match what the app showed, and the plan is read back after. Categories and budgets are never touched. |
+| Events plan | "<year> Events" tab: Event, Event Date, Pay By and Cost of one row (Event on every row of the same event) | The row must still match what the app showed (if not, nothing is written and the form shows what the sheet holds now), and the plan is read back after. Categories and budgets are never touched. |
 | Carry over on/off | Automation Settings, the "Carry-over categories" value | The setting is read again right before the write, so only the one category is added or removed. The row is added if missing. |
 
 ## What the automation writes (Apps Script)

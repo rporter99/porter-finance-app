@@ -873,7 +873,7 @@ window.Insights = (() => {
     const at = { event: col('Event'), item: col('Item'), when: col('Event Date'), pay: col('Pay By'), cost: col('Cost'), on: col('Include'), notes: col('Notes') };
     if (at.event < 0 || at.cost < 0 || at.pay < 0) return null;
     const get = (r, c) => (c < 0 ? '' : r[c]);
-    const when = (v) => { if (typeof v !== 'number') return txt(v); const k = dateKey(v), m = NAMES[+k.slice(5, 7) - 1], d = +k.slice(8); return d === 1 ? `${m} ${k.slice(0, 4)}` : `${m} ${d}`; };
+    const when = (v) => { if (typeof v !== 'number') return txt(v); const k = dateKey(v), m = NAMES[+k.slice(5, 7) - 1], d = +k.slice(8); return d === 1 ? `${m} ${k.slice(0, 4)}` : `${m} ${d}${k.slice(0, 4) === year ? '' : `, ${k.slice(0, 4)}`}`; };
     const items = rows.slice(1).map((r, i) => [r, i + 2]).filter(([r]) => txt(r[at.event])).map(([r, row]) => ({
       row,
       event: txt(r[at.event]), item: txt(get(r, at.item)), when: when(get(r, at.when)),
@@ -895,11 +895,14 @@ window.Insights = (() => {
     return { year, cols: at, items, months, extra: months.reduce((n, x) => n + x.extra, 0) };
   }
 
-  // A trip's first and last day out of what the sheet says ("Mar 20", "May 15 to June 30"), or '' when it
+  // A trip's first and last day out of what the sheet says ("Mar 20", "Aug 3-7", "May 15 to June 30"), or '' when it
   // names no day; and `month`, which also understands "Early March".
   function eventDates(when, year) {
     const mon = (w) => NAMES.findIndex((n) => w.toLowerCase().startsWith(n.toLowerCase())) + 1, two = (n) => String(n).padStart(2, '0');
-    const days = [...when.matchAll(/\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.? (\d{1,2})(?!\d)(?:, (\d{4}))?/gi)].map((m) => `${m[3] || year}-${two(mon(m[1]))}-${two(m[2])}`);
+    const found = [...when.matchAll(/\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.? (\d{1,2})(?!\d)(?:\s*(?:-|–|to)\s*(\d{1,2})(?!\d))?(?:, (\d{4}))?/gi)];
+    const days = found.flatMap((m) => [m[2], m[3]].filter(Boolean).map((d) => `${m[4] || year}-${two(mon(m[1]))}-${two(d)}`));
+    // "Dec 28 to Jan 2" ends in the next year.
+    if (found.length > 1 && !found[1][4] && days[1] < days[0]) days[1] = `${+days[0].slice(0, 4) + 1}${days[1].slice(4)}`;
     if (/before/i.test(when) || !days.length) {
       const m = /before/i.test(when) ? null : /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b(?: (\d{4}))?/i.exec(when);
       return { start: '', end: '', month: m ? `${m[2] || year}-${two(mon(m[1]))}` : '' };
