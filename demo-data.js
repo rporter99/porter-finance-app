@@ -23,12 +23,12 @@
   const accounts = [
     { id: 'a1', name: 'Joint Checking', institution: 'Chase', type: 'depository', group: 'Bank Accounts', balance: 6420.18 },
     { id: 'a2', name: 'High-Yield Savings', institution: 'Ally', type: 'depository', group: 'Bank Accounts', balance: 18900.0 },
-    { id: 'a3', name: 'Visa Signature', institution: 'Chase', type: 'credit', group: 'Credit Cards', balance: -1284.55 },
-    { id: 'a4', name: 'Blue Cash', institution: 'American Express', type: 'credit', group: 'Credit Cards', balance: -612.4, age: 4 },
+    { id: 'a3', name: 'Visa Signature', institution: 'Chase', type: 'credit', group: 'Credit Cards', balance: -1284.55, age: 2, gap: 1 },
+    { id: 'a4', name: 'Blue Cash', institution: 'American Express', type: 'credit', group: 'Credit Cards', balance: -612.4, age: 4, gap: 1, outages: 5 },
     { id: 'a5', name: '401(k)', institution: 'Fidelity', type: 'investment', group: 'Investments', balance: 96300.0 },
     { id: 'a6', name: 'Roth IRA', institution: 'Vanguard', type: 'investment', group: 'Investments', balance: 41210.0, stale: true },
     { id: 'manual:a7', name: 'Home Value', institution: '', type: 'investment', group: 'Real Estate Value', balance: 650000.0, stale: true },
-    { id: 'a8', name: 'Mortgage', institution: 'Rocket Mortgage', type: 'mortgage', group: 'Real Estate Liabilities', balance: -412300.0 },
+    { id: 'a8', name: 'Mortgage', institution: 'Rocket Mortgage', type: 'mortgage', group: 'Real Estate Liabilities', balance: -412300.0, age: 3, gap: 7 },
   ].map((a) => {
     const d = new Date(); d.setDate(d.getDate() - (a.age ?? (a.stale ? 40 : 1)));
     return { ...a, number: 'xxxx' + (1000 + a.id.charCodeAt(1) * 37), liability: a.balance < 0, hidden: false, updated: d.toISOString().slice(0, 10) };

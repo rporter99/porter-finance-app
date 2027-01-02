@@ -15,11 +15,13 @@
  *     back with slightly different wording are caught too. Rows with a Note are kept.
  *   - Possible double charges: different IDs, same account and amount, similar
  *     description, a few days apart (pending vs. posted, or a merchant charging twice).
- *   - Bank connections that stopped updating (7+ days), and the sheet not filling (2 days).
+ *   - The sheet not filling (2 days).
  *   - Large charges and charges from merchants you've never used.
  *   - Low balances on the accounts you choose.
  *  Every morning (7 AM)
  *   - Backs up the whole sheet to a Google Drive folder, keeping the last 14.
+ *   - Accounts to fix today: every bank that is behind its usual update rhythm, in one
+ *     alert that opens the app's To do tab.
  *   - Bills and subscriptions: late bills, price changes, new subscriptions.
  *   - 15th and 22nd: budget pacing. Mondays: AutoCat rule suggestions and work
  *     reimbursements. First day of each quarter: update your manual accounts.
@@ -166,7 +168,6 @@ function runHourly() {
     if (safely_('Duplicates', () => checkDuplicates_(ctx))) ctx = loadContext_();
     if (safely_('Re-imports', () => checkReimports_(ctx))) ctx = loadContext_();
     safely_('Double charges', () => checkNearDuplicates_(ctx));
-    safely_('Connections', () => checkConnections_(ctx));
     safely_('Sheet filling', () => checkFill_(ctx));
     safely_('Quiet accounts', () => checkQuietAccounts_(ctx));
     safely_('New charges', () => checkNewCharges_(ctx));
@@ -223,6 +224,7 @@ function dailyChecks_() {
   props.deleteProperty('dailyTries');
   const day = Number(ctx.today.slice(8, 10));
   const monday = new Date().getDay() === 1;
+  safely_('Accounts to fix', () => checkFixList_(ctx));
   safely_('Bills', () => checkBills_(ctx));
   if (listNumbers_(ctx.settings['Budget pacing days']).includes(day)) safely_('Budget pacing', () => checkPacing_(ctx));
   if (monday) safely_('Rule suggestions', () => refreshRuleSuggestions_(ctx));
@@ -401,15 +403,44 @@ function checkNearDuplicates_(ctx) {
   });
 }
 
-function checkConnections_(ctx) {
-  connectionProblems(ctx.accounts, ctx.today, ignoreList_(ctx.settings['Ignore accounts for connection alerts'])).forEach((b) => {
-    const names = b.stale.map((a) => a.label).join(', ');
-    const title = b.stale.length === b.total ? `${b.name} stopped updating`
-      : `${names} stopped updating`;
-    const which = b.stale.length === b.total ? `Every ${b.name} account shown on Balances` : `Only ${names} at ${b.name}; the other accounts there are fine`;
-    notify_('conn:' + b.name, 'connection', title,
-      `${which}. ${b.days >= 9999 ? 'It has never updated' : `Last update ${b.days} days ago`}. Open the Tiller Console to refresh or fix it.`, { repeatDays: 3 });
+// One morning alert listing every bank behind its usual rhythm (a daily bank after one missed
+// day), so the day's fixes are one trip into Tiller. Its link opens the app's To do tab,
+// which lists the same banks with an "Open Tiller" button. Sent once a day at most.
+function checkFixList_(ctx) {
+  const rhythm = updateRhythm(readBalanceDates_(ctx), ctx.today);
+  const banks = connectionProblems(ctx.accounts, ctx.today, ignoreList_(ctx.settings['Ignore accounts for connection alerts']), rhythm);
+  if (!banks.length) return;
+  const lines = banks.map((b) => {
+    const who = b.stale.length === b.total ? b.name : `${b.name} (${b.stale.map((a) => a.label).join(', ')})`;
+    const when = b.days >= 9999 ? 'never updated' : `last update ${b.days} day${b.days === 1 ? '' : 's'} ago`;
+    const often = b.outages >= 3 ? `, broke ${b.outages} times in 60 days` : '';
+    return `${who}: ${b.level === 'fix' ? 'stopped updating, sign in again' : 'a day late, Refresh'} (${when}${often})`;
   });
+  const title = banks.length === 1 ? `${banks[0].name} needs a fix` : `${banks.length} banks to fix today`;
+  notify_('fixlist:' + ctx.today, 'connection', title,
+    lines.join('\n') + '\n\nOpen To do in the app, then tap Open Tiller.', { url: APP_URL + '?tab=todo' });
+}
+
+/** [{ d: 'YYYY-MM-DD', id }] from the Balance History tab's Date and Account ID columns. */
+function readBalanceDates_(ctx) {
+  const sh = ctx.ss.getSheetByName('Balance History');
+  if (!sh || sh.getLastRow() < 2) return [];
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  const di = head.indexOf('Date'), ii = head.indexOf('Account ID');
+  if (di < 0 || ii < 0) return [];
+  const n = sh.getLastRow() - 1;
+  const dates = sh.getRange(2, di + 1, n, 1).getValues();
+  const ids = sh.getRange(2, ii + 1, n, 1).getValues();
+  const seen = new Map();
+  const out = [];
+  for (let r = 0; r < n; r++) {
+    const v = dates[r][0];
+    if (!(v instanceof Date) || !ids[r][0]) continue;
+    const ms = v.getTime();
+    if (!seen.has(ms)) seen.set(ms, Utilities.formatDate(v, ctx.tz, 'yyyy-MM-dd'));
+    out.push({ d: seen.get(ms), id: String(ids[r][0]) });
+  }
+  return out;
 }
 
 // An account can keep "updating" (fresh balance) while its bank feed stops sending new
@@ -664,7 +695,7 @@ function notify_(key, type, title, message, opts) {
           method: 'post', muteHttpExceptions: true,
           payload: {
             token, user, title: 'Finances: ' + title, message: message.slice(0, 1000),
-            url: APP_URL, url_title: 'Open Finances', priority: quiet ? '-1' : '0',
+            url: opts.url || APP_URL, url_title: 'Open Finances', priority: quiet ? '-1' : '0',
           },
         });
         sent = sent || res.getResponseCode() === 200;
@@ -676,7 +707,7 @@ function notify_(key, type, title, message, opts) {
   if (!sent || yes_(settings['Also email alerts'])) {
     MailApp.sendEmail({
       to: Session.getEffectiveUser().getEmail(), subject: 'Finances: ' + title,
-      body: message + '\n\nOpen the Finances app: ' + APP_URL,
+      body: message + '\n\nOpen the Finances app: ' + (opts.url || APP_URL),
     });
     sent = true;
   }
@@ -1132,16 +1163,61 @@ function quietAccounts(accounts, txns, today, ignore, minDays) {
   return out;
 }
 
-/** Banks with accounts that haven't updated in 7+ days (only accounts shown on Balances), and which ones. */
-function connectionProblems(accounts, today, ignore) {
+/**
+ * How often each account usually updates, from Balance History rows [{ d, id }] of the last
+ * 90 days: { [id]: { gap, outages } }. gap = usual days between updates (1 = daily, 7 = weekly,
+ * at most 14); outages = times in the last 60 days it went 2+ days past that and came back.
+ * Needs 6+ update days. Same as updateRhythm in app.js; keep the two in step.
+ */
+function updateRhythm(rows, today) {
+  const t = dayNum(today);
+  const byId = new Map();
+  rows.forEach((r) => {
+    if (!r.d || !r.id) return;
+    const n = dayNum(r.d);
+    if (!(n <= t && n > t - 90)) return;
+    if (!byId.has(r.id)) byId.set(r.id, new Set());
+    byId.get(r.id).add(n);
+  });
+  const out = {};
+  byId.forEach((set, id) => {
+    const ds = [...set].sort((a, b) => a - b);
+    if (ds.length < 6) return;
+    const gaps = ds.slice(1).map((d, i) => d - ds[i]);
+    const mid = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
+    const gap = Math.min(14, Math.max(1, mid));
+    out[id] = { gap, outages: gaps.filter((g, i) => g >= gap + 2 && ds[i + 1] > t - 60).length };
+  });
+  return out;
+}
+
+/** 'ok', 'check' (a day late) or 'fix' (stopped), judged by the account's own rhythm; the app's accountStatus. */
+function accountStatus(days, gap) {
+  if (days >= 9999) return 'fix';
+  if (!gap) return days <= 2 ? 'ok' : days < 7 ? 'check' : 'fix';
+  if (days <= gap) return 'ok';
+  return days >= gap + 2 ? 'fix' : 'check';
+}
+
+/**
+ * Banks with accounts behind their usual update rhythm (only accounts shown on Balances),
+ * and which ones: [{ name, days, total, level: 'check'|'fix', outages, stale: [{ label, days }] }].
+ * Without rhythm (or for an account with too little history) the old rule: 3+ days late, 7+ stopped.
+ */
+function connectionProblems(accounts, today, ignore, rhythm) {
+  rhythm = rhythm || {};
   const banks = new Map();
   accounts.filter((a) => !a.hidden && !isManual(a) && !isIgnored(a, ignore)).forEach((a) => {
     const name = a.institution || a.name.trim();
-    if (!banks.has(name)) banks.set(name, { name, days: 0, total: 0, stale: [] });
+    if (!banks.has(name)) banks.set(name, { name, days: 0, total: 0, level: 'check', outages: 0, stale: [] });
     const b = banks.get(name);
     const days = a.updated ? daysBetween(a.updated, today) : 9999;
+    const r = rhythm[a.id] || {};
     b.total++;
-    if (days < 7) return;
+    b.outages = Math.max(b.outages, r.outages || 0);
+    const status = accountStatus(days, r.gap);
+    if (status === 'ok') return;
+    if (status === 'fix') b.level = 'fix';
     b.days = Math.max(b.days, days);
     const digits = String(a.number || '').replace(/\D/g, '');
     b.stale.push({ label: a.name.trim() + (digits ? ` (${digits})` : ''), days });
