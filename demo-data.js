@@ -187,7 +187,7 @@
       const serial = (hoursAgo) => (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours()) - hoursAgo * 3600000) / 86400000 + 25569;
       return {
         hasNote: true, hasReviewed: true, hasAsk: true,
-        goals: demoGoals, trips: demoTrips, carry: demoCarry, events: (demoPlan = demoPlan || demoEvents()), balAgo: { a2: { d: (() => { const d = new Date(); d.setDate(d.getDate() - 95); return key(d); })(), v: 16800 } },
+        goals: demoGoals, trips: demoTrips, tripsLink: 'https://docs.google.com/spreadsheets/d/demo', carry: demoCarry, events: (demoPlan = demoPlan || demoEvents()), balAgo: { a2: { d: (() => { const d = new Date(); d.setDate(d.getDate() - 95); return key(d); })(), v: 16800 } },
         savings: [{ name: 'Travel', digits: accounts[1].number.slice(-4), target: 300 }],
         growth: { rate: 7, invest: [{ who: accounts[4].number.slice(-4), monthly: 1200, rate: 7, work: true }, { who: accounts[5].number.slice(-4), monthly: 400, rate: 7, work: false }],
           loans: [{ who: accounts[7].number.slice(-4), monthly: 2450, rate: 5.5, work: false }] },

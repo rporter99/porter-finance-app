@@ -139,9 +139,9 @@ main { padding: 0 16px calc(env(safe-area-inset-bottom) + 84px); }
 .footnote { color: var(--faint); font-size: 12px; text-align: center; margin: 8px 0 16px; }
 
 /* Press-down feel on anything tappable */
-button.row, .tx, .budget-item, .goal-row, .all-cat, .cat-opt, .leg-row, .btn-primary, .btn-soft, .btn-mini, .chip, .fchip, .show-more, .hero-btn, #chart-open {
+button.row, a.row, .tx, .budget-item, .goal-row, .all-cat, .cat-opt, .leg-row, .btn-primary, .btn-soft, .btn-mini, .chip, .fchip, .show-more, .hero-btn, #chart-open {
   transition: transform 0.12s ease, opacity 0.12s ease; }
-button.row:active, .tx:active, .budget-item:active, .goal-row:active, .all-cat:active, .show-more:active, #chart-open:active { transform: scale(0.985); opacity: 0.85; }
+button.row:active, a.row:active, .tx:active, .budget-item:active, .goal-row:active, .all-cat:active, .show-more:active, #chart-open:active { transform: scale(0.985); opacity: 0.85; }
 .btn-primary:active, .btn-soft:active, .btn-mini:active, .chip:active, .fchip:active, .hero-btn:active { transform: scale(0.96); }
 
 /* Budget */
@@ -286,6 +286,7 @@ select { appearance: none; -webkit-appearance: none; padding-right: 28px;
 .btn-soft { border: 0; border-radius: 12px; background: var(--tag-bg); color: var(--tag-text); font-weight: 600; font-size: 15px; padding: 11px 12px; }
 .btn-danger { width: 100%; border: 0; border-radius: 12px; background: var(--bad); color: #fff; font-weight: 600; padding: 13px; margin: 4px 0 0; }
 .btn-danger:disabled { opacity: 0.6; }
+a.row { color: inherit; text-decoration: none; }
 button.row { width: 100%; background: none; border-left: 0; border-right: 0; border-top: 0; text-align: left; }
 .card button.row:last-child { border-bottom: 0; }
 .tag.ok { background: #e4efe6; color: #3d6147; }

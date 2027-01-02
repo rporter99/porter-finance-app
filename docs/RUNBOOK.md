@@ -69,6 +69,7 @@ The automation adds the budget columns for the new year on December 28 as a copy
 | Backups to keep / Quiet hours / Also email alerts | Housekeeping |
 | Photo: Accounts / Budget / Transactions / Connections | Optional direct https image links for the header photos ("Connections" is the To do tab) |
 | Photo: Insights | Optional, same idea. `setup` doesn't add this row, so type it in yourself. Blank or missing = the built-in Accounts photo |
+| Trips: Google Sheet link | Optional. The full address of a Google Sheet to open from Insights → Trips ("Events planning sheet"). Type the row in yourself. Blank, missing or not a Google Sheets address = no link. Anyone who should open it needs access to that sheet in Google |
 | Fixed bill categories | Optional, comma-separated category names. These are left out of the Budget "Everyday" chart and get Paid / Not paid yet instead of a pace check. The Insights forecast also treats them as bills, not everyday spending. Blank = the app guesses (mortgage, rent, insurance, utilities, phone, internet, subscriptions, loans, charity, donations, tax…) |
 
 ## Adding a trip
@@ -87,6 +88,8 @@ Insights → Trips → "<year> events", shown when the sheet has a tab named lik
 - **Next year:** duplicate the tab, name it "<next year> Events" and change the months. The app uses the newest year. Keep the headings in row 1 and the title "Monthly plan with carryover".
 
 None of this changes the budget. The tab reads the budget from Categories.
+
+**The planning sheet is separate.** "Events planning sheet" under the events row only opens another Google Sheet. The app doesn't read it, so a cost changed there doesn't change the events plan in the app, or the other way around. To point the link at a new sheet, change "Trips: Google Sheet link" on Automation Settings.
 
 ## Things that have gone wrong, and the fix
 

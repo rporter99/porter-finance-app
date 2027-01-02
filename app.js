@@ -477,6 +477,9 @@
         const u = setting('Photo: ' + k).trim();
         if (/^https:\/\/[^\s"'()<>]+$/i.test(u)) photos[k.toLowerCase()] = u;
       }
+      // Optional link on Insights > Trips to a Google Sheet kept elsewhere. It lives in the sheet because this repo is public.
+      const linked = setting('Trips: Google Sheet link').trim();
+      const tripsLink = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[^\s"'()<>]+$/i.test(linked) ? linked : '';
       const txns = this.parseTransactions(all.slice(0, txRanges.length)).filter((t) => !cutoff || t.date >= cutoff);
       let k = txRanges.length;
       const catColsData = catIdx.map((i) => (i >= 0 ? all[k++].map((r) => r[0]) : []));
@@ -593,7 +596,7 @@
         count: Number(r[3]) || 0, uncategorized: Number(r[4]) || 0,
       })).filter((r) => !r.status && r.keyword && r.category);
 
-      return { accounts, categories, txns, netWorthStart, netHistory, alerts, rules, ignore, photos, fixedCats, savings, growth, carry, trips, events, hasNote: !!tx.Note, hasReviewed: !!tx.Reviewed,
+      return { accounts, categories, txns, netWorthStart, netHistory, alerts, rules, ignore, photos, fixedCats, savings, growth, carry, trips, events, tripsLink, hasNote: !!tx.Note, hasReviewed: !!tx.Reviewed,
         historyFrom: cutoff, hasOlder, goals, balAgo, hasAsk: !!tx.Ask };
     },
 
@@ -1232,7 +1235,7 @@
     if (state.tab === 'connections') return state.connBank;
     if (state.tab === 'tx') return state.account ? acctLabel(state.account) : state.show === 'uncat' ? 'Needs category' : '';
     if (state.tab === 'insights' && state.insView === 'trends') return t.merchant ? insModel().vendorNames.get(t.merchant) : t.cat;
-    if (state.tab === 'insights' && state.insView === 'trips' && state.insEvents && state.data.events) return `${state.data.events.year} events`;
+    if (state.tab === 'insights' && state.insView === 'trips' && state.insEvents && state.data.events) return 'Events';
     if (state.tab === 'insights' && state.insTrip) return ((state.data.trips || []).find((x) => x.row === state.insTrip) || {}).name;
     return '';
   }
@@ -2275,8 +2278,11 @@
     state.insTrip = 0;
     const list = trips.map((t) => ({ t, r: tripOf(md, t) })), latest = list.find((x) => x.t.start <= md.today) || list[0];
     const hero = latest ? insHero(esc(latest.t.name), fmt0(latest.r.total), tripDates(latest.t)) : insHero('Trips', 'Trip Viewer', 'Add a trip\'s dates to find out');
-    let html = plan ? `<div class="card"><button class="row" id="events-open"><div class="name"><div>${plan.year} events</div>
-      <div class="muted small">${plan.extra > 0.5 ? 'Extra distributions needed' : 'Nothing extra needed'}</div></div><div class="amt">${fmt0(plan.extra)} <span class="chev">›</span></div></button></div>` : '';
+    const link = state.data.tripsLink ? `<a class="row" id="trips-link" href="${esc(state.data.tripsLink)}" target="_blank" rel="noopener noreferrer"><div class="name"><div>Events planning sheet</div>
+      <div class="muted small">Opens in Google Sheets</div></div><div class="amt"><span class="chev">›</span></div></a>` : '';
+    let html = plan ? `<button class="row" id="events-open"><div class="name"><div>${plan.year} events</div>
+      <div class="muted small">${plan.extra > 0.5 ? 'Extra distributions needed' : 'Nothing extra needed'}</div></div><div class="amt">${fmt0(plan.extra)} <span class="chev">›</span></div></button>` : '';
+    if (html || link) html = `<div class="card">${html}${link}</div>`;
     html += '<button class="btn-primary trip-add" id="trip-add">Add a trip</button>';
     if (!list.length) return { hero, html: html + emptyHtml('plane', 'No trips yet', 'Enter a name and the dates. Everything you spent on those days is added up, including coffee, groceries and restaurants. You can add flights and hotels you paid for earlier.') };
     html += `<div class="card">${list.map(({ t, r }) => `<button class="row" data-trip="${t.row}"><div class="name"><div>${esc(t.name)}</div>
